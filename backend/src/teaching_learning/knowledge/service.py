@@ -9,7 +9,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 from uuid import UUID
 from xml.etree import ElementTree
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from teaching_learning.config import Settings
@@ -219,21 +219,68 @@ async def create_document(
     data: bytes,
     storage: ObjectStorage,
 ) -> Document:
-    storage_key = storage.put_bytes(filename, data)
-    document = Document(
-        course_id=course.id,
-        uploader_id=uploader.id,
-        original_filename=filename,
-        mime_type=mime_type,
-        content_hash=hashlib.sha256(data).hexdigest(),
-        storage_key=storage_key,
-        state=DocumentState.PENDING,
-        error_summary=None,
-    )
-    session.add(document)
-    await session.commit()
-    await session.refresh(document)
+    storage_key = storage.key_for(filename, data)
+    await _lock_storage_key(session, storage_key)
+    object_written = False
+    try:
+        written_key = storage.put_bytes(filename, data)
+        if written_key != storage_key:
+            raise RuntimeError("object_storage_key_changed")
+        object_written = True
+        document = Document(
+            course_id=course.id,
+            uploader_id=uploader.id,
+            original_filename=filename,
+            mime_type=mime_type,
+            content_hash=hashlib.sha256(data).hexdigest(),
+            storage_key=storage_key,
+            state=DocumentState.PENDING,
+            error_summary=None,
+        )
+        session.add(document)
+        await session.commit()
+    except BaseException:
+        await session.rollback()
+        if object_written:
+            await _delete_unreferenced_object(session, storage_key, storage)
+        raise
     return document
+
+
+def _storage_key_lock_id(storage_key: str) -> int:
+    digest = hashlib.sha256(storage_key.encode()).digest()
+    return int.from_bytes(digest[:8], byteorder="big", signed=True)
+
+
+async def _lock_storage_key(session: AsyncSession, storage_key: str) -> None:
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:lock_id)"),
+        {"lock_id": _storage_key_lock_id(storage_key)},
+    )
+
+
+async def _count_storage_references(
+    session: AsyncSession,
+    storage_key: str,
+    *,
+    exclude_document_id: UUID | None = None,
+) -> int:
+    query = select(func.count(Document.id)).where(Document.storage_key == storage_key)
+    if exclude_document_id is not None:
+        query = query.where(Document.id != exclude_document_id)
+    references = await session.scalar(query)
+    return int(references or 0)
+
+
+async def _delete_unreferenced_object(
+    session: AsyncSession, storage_key: str, storage: ObjectStorage
+) -> None:
+    try:
+        await _lock_storage_key(session, storage_key)
+        if await _count_storage_references(session, storage_key) == 0:
+            storage.delete(storage_key)
+    finally:
+        await session.rollback()
 
 
 async def list_documents(
@@ -263,10 +310,39 @@ async def delete_document(
     session: AsyncSession, document: Document, storage: ObjectStorage
 ) -> None:
     storage_key = document.storage_key
-    await session.delete(document)
-    await session.commit()
-    remaining_references = await session.scalar(
-        select(func.count(Document.id)).where(Document.storage_key == storage_key)
-    )
-    if remaining_references == 0:
-        storage.delete(storage_key)
+    object_bytes: bytes | None = None
+    cleanup_started = False
+    try:
+        await _lock_storage_key(session, storage_key)
+        remaining_references = await _count_storage_references(
+            session,
+            storage_key,
+            exclude_document_id=document.id,
+        )
+        if remaining_references == 0:
+            object_bytes = storage.get_bytes(storage_key)
+            cleanup_started = True
+            storage.delete(storage_key)
+        await session.delete(document)
+        await session.commit()
+    except BaseException:
+        await session.rollback()
+        if cleanup_started and object_bytes is not None:
+            await _restore_object_if_referenced(
+                session, storage_key, object_bytes, storage
+            )
+        raise
+
+
+async def _restore_object_if_referenced(
+    session: AsyncSession,
+    storage_key: str,
+    data: bytes,
+    storage: ObjectStorage,
+) -> None:
+    try:
+        await _lock_storage_key(session, storage_key)
+        if await _count_storage_references(session, storage_key) > 0:
+            storage.restore_bytes(storage_key, data)
+    finally:
+        await session.rollback()

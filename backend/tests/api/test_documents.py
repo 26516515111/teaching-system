@@ -1,5 +1,6 @@
 import hashlib
 import io
+import threading
 import zipfile
 from collections.abc import AsyncIterator, Iterator
 from contextlib import ExitStack
@@ -10,10 +11,12 @@ import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from teaching_learning.config import get_settings
 from teaching_learning.db import get_engine
-from teaching_learning.knowledge.models import DocumentState
+from teaching_learning.knowledge import service as knowledge_service
+from teaching_learning.knowledge.models import Document, DocumentState
 from teaching_learning.knowledge.router import get_object_storage
 from teaching_learning.main import app
 from teaching_learning.providers.storage import LocalObjectStorage
@@ -49,6 +52,11 @@ def ooxml_bytes(member: str, content: bytes = b"<xml />") -> bytes:
     return buffer.getvalue()
 
 
+def expected_object_key(filename: str, content: bytes) -> str:
+    digest = hashlib.sha256(content).hexdigest()
+    return f"objects/{digest[:2]}/{digest}{Path(filename).suffix.lower()}"
+
+
 @pytest_asyncio.fixture(autouse=True)
 async def clean_document_tables() -> AsyncIterator[None]:
     async def truncate_if_migrated() -> None:
@@ -70,9 +78,13 @@ async def clean_document_tables() -> AsyncIterator[None]:
 
 
 @pytest.fixture
-def api(tmp_path: Path) -> Iterator[ApiActors]:
-    storage = LocalObjectStorage(tmp_path)
-    app.dependency_overrides[get_object_storage] = lambda: storage
+def document_storage(tmp_path: Path) -> LocalObjectStorage:
+    return LocalObjectStorage(tmp_path)
+
+
+@pytest.fixture
+def api(document_storage: LocalObjectStorage) -> Iterator[ApiActors]:
+    app.dependency_overrides[get_object_storage] = lambda: document_storage
     with ExitStack() as stack:
         teacher = stack.enter_context(TestClient(app))
         other_teacher = stack.enter_context(TestClient(app))
@@ -466,6 +478,213 @@ def test_shared_object_is_deleted_only_after_last_document_reference(
     )
     assert deleted_second.status_code == 204
     assert not object_path.exists()
+
+
+def test_upload_commit_failure_removes_unreferenced_object(
+    api: ApiActors,
+    course: CourseDto,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_commit = AsyncSession.commit
+
+    async def fail_document_insert(self: AsyncSession) -> None:
+        if any(isinstance(item, Document) for item in self.new):
+            raise RuntimeError("simulated document insert failure")
+        await real_commit(self)
+
+    monkeypatch.setattr(AsyncSession, "commit", fail_document_insert)
+
+    with pytest.raises(RuntimeError, match="simulated document insert failure"):
+        api.teacher.post(
+            f"/api/courses/{course.id}/documents",
+            files={"file": ("notes.txt", b"orphan candidate", "text/plain")},
+        )
+
+    assert list((tmp_path / "objects").rglob("*.*")) == []
+    assert api.teacher.get(f"/api/courses/{course.id}/documents").json() == []
+
+
+def test_storage_delete_failure_restores_object_and_keeps_document(
+    api: ApiActors,
+    course: CourseDto,
+    document_storage: LocalObjectStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    content = b"recoverable lesson"
+    uploaded = api.teacher.post(
+        f"/api/courses/{course.id}/documents",
+        files={"file": ("notes.txt", content, "text/plain")},
+    )
+    assert uploaded.status_code == 201
+    key = expected_object_key("notes.txt", content)
+    real_delete = document_storage.delete
+
+    def delete_then_fail(storage_key: str) -> None:
+        real_delete(storage_key)
+        raise OSError("simulated storage deletion failure")
+
+    monkeypatch.setattr(document_storage, "delete", delete_then_fail)
+
+    with pytest.raises(OSError, match="simulated storage deletion failure"):
+        api.teacher.delete(
+            f"/api/courses/{course.id}/documents/{uploaded.json()['id']}"
+        )
+
+    listed = api.teacher.get(f"/api/courses/{course.id}/documents").json()
+    assert [item["id"] for item in listed] == [uploaded.json()["id"]]
+    assert document_storage.get_bytes(key) == content
+
+
+def test_delete_commit_failure_restores_exact_object_and_document(
+    api: ApiActors,
+    course: CourseDto,
+    document_storage: LocalObjectStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    content = b"commit recovery lesson"
+    uploaded = api.teacher.post(
+        f"/api/courses/{course.id}/documents",
+        files={"file": ("notes.txt", content, "text/plain")},
+    )
+    assert uploaded.status_code == 201
+    key = expected_object_key("notes.txt", content)
+    real_commit = AsyncSession.commit
+    real_delete = document_storage.delete
+    delete_calls = 0
+
+    async def fail_document_delete(self: AsyncSession) -> None:
+        if any(isinstance(item, Document) for item in self.deleted):
+            raise RuntimeError("simulated document delete commit failure")
+        await real_commit(self)
+
+    def count_delete(storage_key: str) -> None:
+        nonlocal delete_calls
+        delete_calls += 1
+        real_delete(storage_key)
+
+    monkeypatch.setattr(AsyncSession, "commit", fail_document_delete)
+    monkeypatch.setattr(document_storage, "delete", count_delete)
+
+    with pytest.raises(RuntimeError, match="simulated document delete commit failure"):
+        api.teacher.delete(
+            f"/api/courses/{course.id}/documents/{uploaded.json()['id']}"
+        )
+
+    assert delete_calls == 1
+    listed = api.teacher.get(f"/api/courses/{course.id}/documents").json()
+    assert [item["id"] for item in listed] == [uploaded.json()["id"]]
+    assert document_storage.get_bytes(key) == content
+
+
+def test_same_key_upload_and_delete_interleaving_keeps_referenced_object(
+    api: ApiActors,
+    course: CourseDto,
+    document_storage: LocalObjectStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    content = b"concurrent shared lesson"
+    first = api.teacher.post(
+        f"/api/courses/{course.id}/documents",
+        files={"file": ("first.txt", content, "text/plain")},
+    )
+    assert first.status_code == 201
+    key = expected_object_key("first.txt", content)
+    real_put = document_storage.put_bytes
+    real_delete = document_storage.delete
+    upload_stored = threading.Event()
+    release_upload = threading.Event()
+    delete_lock_requested = threading.Event()
+    delete_lock_acquired = threading.Event()
+    delete_attempted = threading.Event()
+    upload_result: list[object] = []
+    delete_result: list[object] = []
+
+    def blocking_put(filename: str, data: bytes) -> str:
+        storage_key = real_put(filename, data)
+        upload_stored.set()
+        if not release_upload.wait(10):
+            raise TimeoutError("test did not release blocked upload")
+        return storage_key
+
+    def track_delete(storage_key: str) -> None:
+        delete_attempted.set()
+        real_delete(storage_key)
+
+    real_lock_storage_key = knowledge_service._lock_storage_key
+
+    async def track_lock_request(session: AsyncSession, storage_key: str) -> None:
+        is_waiting_delete = upload_stored.is_set()
+        if is_waiting_delete:
+            delete_lock_requested.set()
+        await real_lock_storage_key(session, storage_key)
+        if is_waiting_delete:
+            delete_lock_acquired.set()
+
+    def login_existing_teacher(client: TestClient) -> None:
+        response = client.post(
+            "/api/auth/login",
+            json={
+                "login": "user_document_teacher",
+                "password": "Correct-Horse-42",
+            },
+        )
+        assert response.status_code == 204
+        csrf_token = client.cookies.get("csrf_token")
+        assert csrf_token is not None
+        client.headers["X-CSRF-Token"] = csrf_token
+
+    def upload_second(client: TestClient) -> None:
+        try:
+            upload_result.append(
+                client.post(
+                    f"/api/courses/{course.id}/documents",
+                    files={"file": ("second.txt", content, "text/plain")},
+                )
+            )
+        except BaseException as error:
+            upload_result.append(error)
+
+    def delete_first(client: TestClient) -> None:
+        try:
+            delete_result.append(
+                client.delete(
+                    f"/api/courses/{course.id}/documents/{first.json()['id']}"
+                )
+            )
+        except BaseException as error:
+            delete_result.append(error)
+
+    monkeypatch.setattr(document_storage, "put_bytes", blocking_put)
+    monkeypatch.setattr(document_storage, "delete", track_delete)
+    monkeypatch.setattr(knowledge_service, "_lock_storage_key", track_lock_request)
+    with TestClient(app) as upload_client, TestClient(app) as delete_client:
+        login_existing_teacher(upload_client)
+        login_existing_teacher(delete_client)
+        upload_thread = threading.Thread(target=upload_second, args=(upload_client,))
+        upload_thread.start()
+        assert upload_stored.wait(10)
+        delete_thread = threading.Thread(target=delete_first, args=(delete_client,))
+        delete_thread.start()
+        assert delete_lock_requested.wait(10)
+        assert not delete_lock_acquired.wait(0.25)
+        assert not delete_attempted.is_set()
+        release_upload.set()
+        upload_thread.join(10)
+        delete_thread.join(10)
+
+    assert not upload_thread.is_alive()
+    assert not delete_thread.is_alive()
+    assert delete_lock_acquired.is_set()
+    assert len(upload_result) == 1
+    assert len(delete_result) == 1
+    assert not isinstance(upload_result[0], BaseException), upload_result[0]
+    assert not isinstance(delete_result[0], BaseException), delete_result[0]
+    assert upload_result[0].status_code == 201
+    assert delete_result[0].status_code == 204
+    assert document_storage.get_bytes(key) == content
+    listed = api.teacher.get(f"/api/courses/{course.id}/documents").json()
+    assert [item["original_filename"] for item in listed] == ["second.txt"]
 
 
 def test_document_delete_requires_matching_csrf(

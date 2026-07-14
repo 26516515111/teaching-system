@@ -15,9 +15,13 @@ class UnsafeObjectKeyError(ValueError):
 class ObjectStorage(Protocol):
     """Minimal binary object storage interface used by the knowledge service."""
 
+    def key_for(self, untrusted_filename: str, data: bytes) -> str: ...
+
     def put_bytes(self, untrusted_filename: str, data: bytes) -> str: ...
 
     def get_bytes(self, key: str) -> bytes: ...
+
+    def restore_bytes(self, key: str, data: bytes) -> None: ...
 
     def delete(self, key: str) -> None: ...
 
@@ -28,13 +32,25 @@ class LocalObjectStorage:
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
 
-    def put_bytes(self, untrusted_filename: str, data: bytes) -> str:
+    def key_for(self, untrusted_filename: str, data: bytes) -> str:
         suffix = Path(untrusted_filename.replace("\\", "/")).suffix.lower()
         if not re.fullmatch(r"\.[a-z0-9]{1,10}", suffix):
             suffix = ""
         digest = hashlib.sha256(data).hexdigest()
-        key = f"objects/{digest[:2]}/{digest}{suffix}"
+        return f"objects/{digest[:2]}/{digest}{suffix}"
+
+    def put_bytes(self, untrusted_filename: str, data: bytes) -> str:
+        key = self.key_for(untrusted_filename, data)
+        self.restore_bytes(key, data)
+        return key
+
+    def restore_bytes(self, key: str, data: bytes) -> None:
         path = self._safe_path(key)
+        suffix = PurePosixPath(key).suffix
+        digest = hashlib.sha256(data).hexdigest()
+        expected_key = f"objects/{digest[:2]}/{digest}{suffix}"
+        if key != expected_key:
+            raise UnsafeObjectKeyError("object_key_content_mismatch")
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary_path: Path | None = None
         try:
@@ -53,7 +69,6 @@ class LocalObjectStorage:
             if temporary_path is not None:
                 temporary_path.unlink(missing_ok=True)
             raise
-        return key
 
     def get_bytes(self, key: str) -> bytes:
         return self._safe_path(key).read_bytes()
