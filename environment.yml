@@ -1,0 +1,9 @@
+name: Teach
+channels:
+  - defaults
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - "-c backend/constraints.txt"
+      - "-e ./backend[dev]"

@@ -1,7 +1,16 @@
 CONDA_ENV ?= Teach
 
-.PHONY: test-smoke
+ifeq ($(OS),Windows_NT)
+NPM ?= npm.cmd
+else
+NPM ?= npm
+endif
+
+.PHONY: install-frontend test-smoke
+
+install-frontend:
+	$(NPM) --prefix frontend ci
 
 test-smoke:
 	conda run -n $(CONDA_ENV) python -m pytest -c backend/pyproject.toml backend/tests/api/test_health.py
-	npm.cmd --prefix frontend test -- --run
+	$(NPM) --prefix frontend test -- --run
