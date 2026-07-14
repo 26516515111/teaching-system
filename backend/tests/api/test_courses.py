@@ -149,6 +149,13 @@ def test_join_replay_is_idempotent(api: ApiActors) -> None:
     assert second.json()["id"] == first.json()["id"]
 
 
+def test_join_openapi_declares_created_and_idempotent_success() -> None:
+    responses = app.openapi()["paths"]["/api/courses/join"]["post"]["responses"]
+
+    assert "200" in responses
+    assert "201" in responses
+
+
 async def test_concurrent_join_replay_is_idempotent(api: ApiActors) -> None:
     course = create_course(api.teacher)
     sessionmaker = get_sessionmaker()

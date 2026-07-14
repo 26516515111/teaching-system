@@ -46,6 +46,7 @@ select = ["E", "F", "I"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["teaching_learning"]
+known-third-party = ["alembic"]
 
 [tool.mypy]
 python_version = "3.12"

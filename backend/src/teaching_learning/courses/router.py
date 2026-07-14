@@ -62,7 +62,21 @@ async def create(
     )
 
 
-@router.post("/join", response_model=MembershipResponse)
+@router.post(
+    "/join",
+    response_model=MembershipResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        status.HTTP_200_OK: {
+            "model": MembershipResponse,
+            "description": "Existing membership returned",
+        },
+        status.HTTP_201_CREATED: {
+            "model": MembershipResponse,
+            "description": "Membership created",
+        },
+    },
+)
 async def join(
     request: JoinCourseRequest,
     response: Response,
