@@ -21,6 +21,8 @@ class ObjectStorage(Protocol):
 
     def get_bytes(self, key: str) -> bytes: ...
 
+    def exists(self, key: str) -> bool: ...
+
     def restore_bytes(self, key: str, data: bytes) -> None: ...
 
     def delete(self, key: str) -> None: ...
@@ -72,6 +74,9 @@ class LocalObjectStorage:
 
     def get_bytes(self, key: str) -> bytes:
         return self._safe_path(key).read_bytes()
+
+    def exists(self, key: str) -> bool:
+        return self._safe_path(key).is_file()
 
     def delete(self, key: str) -> None:
         path = self._safe_path(key)

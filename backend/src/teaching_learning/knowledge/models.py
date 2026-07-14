@@ -27,6 +27,7 @@ class Document(UUIDTimestampMixin, Base):
     __table_args__ = (
         Index("ix_documents_course_state", "course_id", "state"),
         Index("ix_documents_content_hash", "content_hash"),
+        Index("ix_documents_storage_key", "storage_key"),
     )
 
     course_id: Mapped[UUID] = mapped_column(

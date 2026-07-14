@@ -188,10 +188,14 @@ def _validate_ooxml_content_types(
         raise UploadValidationError("invalid_ooxml_content_types")
     expected_content_type = OOXML_MAIN_CONTENT_TYPE[mime_type]
     override_tag = f"{{{CONTENT_TYPES_NAMESPACE}}}Override"
-    if not any(
-        override.get("PartName") == f"/{required_member}"
-        and override.get("ContentType") == expected_content_type
+    main_part_overrides = [
+        override
         for override in root.findall(override_tag)
+        if override.get("PartName") == f"/{required_member}"
+    ]
+    if (
+        len(main_part_overrides) != 1
+        or main_part_overrides[0].get("ContentType") != expected_content_type
     ):
         raise UploadValidationError("ooxml_type_mismatch")
 
@@ -221,12 +225,12 @@ async def create_document(
 ) -> Document:
     storage_key = storage.key_for(filename, data)
     await _lock_storage_key(session, storage_key)
-    object_written = False
+    object_existed: bool | None = None
     try:
+        object_existed = storage.exists(storage_key)
         written_key = storage.put_bytes(filename, data)
         if written_key != storage_key:
             raise RuntimeError("object_storage_key_changed")
-        object_written = True
         document = Document(
             course_id=course.id,
             uploader_id=uploader.id,
@@ -241,7 +245,7 @@ async def create_document(
         await session.commit()
     except BaseException:
         await session.rollback()
-        if object_written:
+        if object_existed is False:
             await _delete_unreferenced_object(session, storage_key, storage)
         raise
     return document

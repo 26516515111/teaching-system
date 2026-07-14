@@ -51,6 +51,9 @@ def upgrade() -> None:
         "ix_documents_content_hash", "documents", ["content_hash"], unique=False
     )
     op.create_index(
+        "ix_documents_storage_key", "documents", ["storage_key"], unique=False
+    )
+    op.create_index(
         "ix_documents_course_state",
         "documents",
         ["course_id", "state"],
@@ -60,6 +63,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_index("ix_documents_course_state", table_name="documents")
+    op.drop_index("ix_documents_storage_key", table_name="documents", if_exists=True)
     op.drop_index("ix_documents_content_hash", table_name="documents")
     op.drop_table("documents")
     postgresql.ENUM(name="document_state").drop(op.get_bind(), checkfirst=True)

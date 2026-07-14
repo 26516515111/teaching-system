@@ -505,6 +505,90 @@ def test_upload_commit_failure_removes_unreferenced_object(
     assert api.teacher.get(f"/api/courses/{course.id}/documents").json() == []
 
 
+def test_write_then_raise_removes_new_unreferenced_object(
+    api: ApiActors,
+    course: CourseDto,
+    document_storage: LocalObjectStorage,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    content = b"ambiguous new write"
+    real_put = document_storage.put_bytes
+
+    def write_then_raise(filename: str, data: bytes) -> str:
+        real_put(filename, data)
+        raise OSError("simulated ambiguous object write")
+
+    monkeypatch.setattr(document_storage, "put_bytes", write_then_raise)
+
+    with pytest.raises(OSError, match="simulated ambiguous object write"):
+        api.teacher.post(
+            f"/api/courses/{course.id}/documents",
+            files={"file": ("notes.txt", content, "text/plain")},
+        )
+
+    assert list((tmp_path / "objects").rglob("*.*")) == []
+    assert api.teacher.get(f"/api/courses/{course.id}/documents").json() == []
+
+
+def test_write_then_raise_preserves_preexisting_shared_object(
+    api: ApiActors,
+    course: CourseDto,
+    document_storage: LocalObjectStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    content = b"preexisting shared write"
+    first = api.teacher.post(
+        f"/api/courses/{course.id}/documents",
+        files={"file": ("first.txt", content, "text/plain")},
+    )
+    assert first.status_code == 201
+    key = expected_object_key("first.txt", content)
+    real_put = document_storage.put_bytes
+
+    def write_then_raise(filename: str, data: bytes) -> str:
+        real_put(filename, data)
+        raise OSError("simulated ambiguous shared write")
+
+    monkeypatch.setattr(document_storage, "put_bytes", write_then_raise)
+
+    with pytest.raises(OSError, match="simulated ambiguous shared write"):
+        api.teacher.post(
+            f"/api/courses/{course.id}/documents",
+            files={"file": ("second.txt", content, "text/plain")},
+        )
+
+    assert document_storage.get_bytes(key) == content
+    listed = api.teacher.get(f"/api/courses/{course.id}/documents").json()
+    assert [item["id"] for item in listed] == [first.json()["id"]]
+
+
+def test_mismatched_returned_key_removes_new_unreferenced_object(
+    api: ApiActors,
+    course: CourseDto,
+    document_storage: LocalObjectStorage,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    content = b"mismatched key write"
+    real_put = document_storage.put_bytes
+
+    def write_then_return_wrong_key(filename: str, data: bytes) -> str:
+        real_put(filename, data)
+        return "objects/00/not-the-content-key.txt"
+
+    monkeypatch.setattr(document_storage, "put_bytes", write_then_return_wrong_key)
+
+    with pytest.raises(RuntimeError, match="object_storage_key_changed"):
+        api.teacher.post(
+            f"/api/courses/{course.id}/documents",
+            files={"file": ("notes.txt", content, "text/plain")},
+        )
+
+    assert list((tmp_path / "objects").rglob("*.*")) == []
+    assert api.teacher.get(f"/api/courses/{course.id}/documents").json() == []
+
+
 def test_storage_delete_failure_restores_object_and_keeps_document(
     api: ApiActors,
     course: CourseDto,
