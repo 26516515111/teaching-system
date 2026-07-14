@@ -8,4 +8,5 @@ dependencies:
       - "-c backend/constraints.txt"
       - "alembic==1.18.5"
       - "pydantic-settings==2.14.2"
+      - "pwdlib[argon2]==0.3.0"
       - "-e ./backend[dev]"

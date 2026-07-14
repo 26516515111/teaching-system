@@ -3,6 +3,8 @@ alembic==1.18.5
 annotated-doc==0.0.4
 annotated-types==0.7.0
 anyio==4.14.2
+argon2-cffi==25.1.0
+argon2-cffi-bindings==25.1.0
 billiard==4.2.4
 celery==5.6.3
 certifi==2026.6.17
@@ -12,6 +14,7 @@ click-didyoumean==0.3.1
 click-plugins==1.1.1.2
 click-repl==0.3.0
 colorama==0.4.6
+cffi==2.1.0
 distro==1.9.0
 fastapi==0.139.0
 greenlet==3.5.3
@@ -46,12 +49,14 @@ pluggy==1.6.0
 prompt_toolkit==3.0.52
 psycopg==3.3.4
 psycopg-binary==3.3.4
+pycparser==3.0
 pydantic==2.13.4
 pydantic_core==2.46.4
 pydantic-settings==2.14.2
 Pygments==2.20.0
 pytest==8.4.2
 pytest-asyncio==0.26.0
+pwdlib==0.3.0
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.2
 PyYAML==6.0.3

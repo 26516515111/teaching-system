@@ -2,8 +2,9 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
-from pydantic import PostgresDsn, RedisDsn, SecretStr, field_validator
+from pydantic import PositiveInt, PostgresDsn, RedisDsn, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,9 +14,12 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     app_secret_key: SecretStr
+    app_environment: Literal["development", "test", "production"] = "development"
     database_url: PostgresDsn
     redis_url: RedisDsn
     storage_root: Path = Path("storage")
+    access_token_ttl_minutes: PositiveInt = 15
+    refresh_token_ttl_days: PositiveInt = 30
 
     @field_validator("app_secret_key")
     @classmethod
