@@ -1,9 +1,11 @@
 """Backend test factories."""
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 from httpx import Response
+
+from tests.support import CourseDto
 
 
 def register_and_login(
@@ -44,3 +46,21 @@ def register_and_login(
     assert csrf_token is not None
     client.headers["X-CSRF-Token"] = csrf_token
     return response
+
+
+def create_course(
+    teacher: TestClient,
+    *,
+    name: str = "High School Physics",
+    subject: str = "Physics",
+    grade: str = "Grade 10",
+) -> CourseDto:
+    """Create a course and return its one-time plaintext invite code."""
+
+    response = teacher.post(
+        "/api/courses",
+        json={"name": name, "subject": subject, "grade": grade},
+    )
+    assert response.status_code == 201, response.text
+    payload = response.json()
+    return CourseDto(id=UUID(payload["id"]), invite_code=payload["invite_code"])

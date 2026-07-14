@@ -3,12 +3,12 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest_asyncio
-from alembic import command
 from alembic.config import Config
 from sqlalchemy import Integer, String, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
+from alembic import command
 from teaching_learning.db import Base, UUIDTimestampMixin, get_engine
 
 
