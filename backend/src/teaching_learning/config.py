@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     database_url: PostgresDsn
     redis_url: RedisDsn
     storage_root: Path = Path("storage")
+    max_upload_bytes: PositiveInt = 10 * 1024 * 1024
+    max_ooxml_members: PositiveInt = 1000
+    max_ooxml_uncompressed_bytes: PositiveInt = 100 * 1024 * 1024
     access_token_ttl_minutes: PositiveInt = 15
     refresh_token_ttl_days: PositiveInt = 30
 

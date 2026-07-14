@@ -9,4 +9,5 @@ dependencies:
       - "alembic==1.18.5"
       - "pydantic-settings==2.14.2"
       - "pwdlib[argon2]==0.3.0"
+      - "python-multipart==0.0.32"
       - "-e ./backend[dev]"

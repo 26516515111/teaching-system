@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 import teaching_learning.courses.models  # noqa: F401
 import teaching_learning.identity.models  # noqa: F401
+import teaching_learning.knowledge.models  # noqa: F401
 from teaching_learning.db import Base
 
 config = context.config

@@ -16,6 +16,7 @@ check: check-backend
 check-backend:
 	conda run -n $(CONDA_ENV) python -m pytest -W error -c backend/pyproject.toml backend/tests
 	conda run -n $(CONDA_ENV) python -m ruff check --config backend/pyproject.toml backend/src backend/tests backend/alembic
+	conda run -n $(CONDA_ENV) python -m ruff format --check --config backend/pyproject.toml backend/src backend/tests backend/alembic
 	conda run -n $(CONDA_ENV) python -m mypy --config-file backend/pyproject.toml backend/src
 
 db-up:
