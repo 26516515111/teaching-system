@@ -1,0 +1,32 @@
+"""Application settings loaded from the environment."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import PostgresDsn, RedisDsn, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Validated configuration shared by the API, workers, and migrations."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    app_secret_key: SecretStr
+    database_url: PostgresDsn
+    redis_url: RedisDsn
+    storage_root: Path = Path("storage")
+
+    @field_validator("app_secret_key")
+    @classmethod
+    def reject_placeholder(cls, value: SecretStr) -> SecretStr:
+        if value.get_secret_value() in {"change-me", "secret"}:
+            raise ValueError("APP_SECRET_KEY must not be a placeholder")
+        return value
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return the process-wide immutable settings instance."""
+
+    return Settings()

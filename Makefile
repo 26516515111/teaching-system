@@ -1,4 +1,7 @@
 CONDA_ENV ?= Teach
+DATABASE_URL ?= postgresql+psycopg://teaching_learning:teaching_learning@localhost:5432/teaching_learning_test
+
+export DATABASE_URL
 
 ifeq ($(OS),Windows_NT)
 NPM ?= npm.cmd
@@ -6,12 +9,23 @@ else
 NPM ?= npm
 endif
 
-.PHONY: check-backend install-frontend test-smoke
+.PHONY: check check-backend db-down db-up install-frontend migrate test-smoke
+
+check: check-backend
 
 check-backend:
 	conda run -n $(CONDA_ENV) python -m pytest -W error -c backend/pyproject.toml backend/tests
 	conda run -n $(CONDA_ENV) python -m ruff check --config backend/pyproject.toml backend/src backend/tests
 	conda run -n $(CONDA_ENV) python -m mypy --config-file backend/pyproject.toml backend/src
+
+db-up:
+	docker compose up -d postgres
+
+db-down:
+	docker compose down
+
+migrate:
+	conda run -n $(CONDA_ENV) python -m alembic -c backend/alembic.ini upgrade head
 
 install-frontend:
 	$(NPM) --prefix frontend ci
