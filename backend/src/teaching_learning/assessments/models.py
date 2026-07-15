@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import (
@@ -12,6 +13,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -24,7 +26,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from teaching_learning.db import Base, UUIDTimestampMixin
-from teaching_learning.identity.models import User
+from teaching_learning.identity.models import User, UserRole
+
+if TYPE_CHECKING:
+    from teaching_learning.approvals.models import ContentVersion
 
 
 class ExerciseType(StrEnum):
@@ -38,24 +43,56 @@ class ScoringMethod(StrEnum):
 
 
 class Task(UUIDTimestampMixin, Base):
-    """Minimal student assignment boundary required to accept an attempt."""
+    """Role-owned workflow task shared by approvals and student attempts."""
 
     __tablename__ = "tasks"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('draft', 'waiting_answer', 'completed')",
+            "status IN ('draft', 'waiting_answer', 'waiting_approval', 'completed')",
             name="ck_tasks_known_status",
         ),
+        ForeignKeyConstraint(
+            ["version_id", "id"],
+            ["content_versions.id", "content_versions.task_id"],
+            name="tasks_version_id_fkey",
+            ondelete="RESTRICT",
+            use_alter=True,
+        ),
+        CheckConstraint(
+            "(owner_role = 'student' AND student_id = owner_id) OR "
+            "(owner_role = 'teacher' AND student_id IS NULL)",
+            name="ck_tasks_owner_role_consistent",
+        ),
         Index("ix_tasks_student_status", "student_id", "status"),
+        Index("ix_tasks_owner_status", "owner_id", "owner_role", "status"),
     )
 
-    student_id: Mapped[UUID] = mapped_column(
-        Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    student_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
+    owner_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    owner_role: Mapped[UserRole] = mapped_column(
+        Enum(
+            UserRole,
+            name="user_role",
+            values_callable=lambda enum_type: [member.value for member in enum_type],
+            create_constraint=False,
+        ),
+        nullable=False,
     )
     version_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
 
-    student: Mapped[User] = relationship()
+    student: Mapped[User | None] = relationship(foreign_keys=[student_id])
+    owner: Mapped[User] = relationship(foreign_keys=[owner_id])
+    current_version: Mapped[ContentVersion | None] = relationship(
+        foreign_keys=[version_id], post_update=True
+    )
+    content_versions: Mapped[list[ContentVersion]] = relationship(
+        back_populates="task", foreign_keys="ContentVersion.task_id"
+    )
     exercises: Mapped[list[Exercise]] = relationship(
         back_populates="task", cascade="all, delete-orphan", passive_deletes=True
     )

@@ -31,3 +31,5 @@ class TaskDto:
     id: UUID
     version_id: UUID | None
     status: str
+    owner_id: UUID | None = None
+    owner_role: str | None = None

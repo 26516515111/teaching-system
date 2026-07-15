@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 
+from teaching_learning.approvals.router import router as approvals_router
 from teaching_learning.assessments.router import router as assessments_router
 from teaching_learning.courses.router import router as courses_router
 from teaching_learning.identity.router import router as identity_router
@@ -8,6 +9,7 @@ from teaching_learning.knowledge.upload_limit import DocumentUploadBodyLimitMidd
 
 app = FastAPI(title="TeachingLearning API", version="0.1.0")
 app.add_middleware(DocumentUploadBodyLimitMiddleware)
+app.include_router(approvals_router)
 app.include_router(assessments_router)
 app.include_router(identity_router)
 app.include_router(courses_router)

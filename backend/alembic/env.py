@@ -9,6 +9,7 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+import teaching_learning.approvals.models  # noqa: F401
 import teaching_learning.assessments.models  # noqa: F401
 import teaching_learning.courses.models  # noqa: F401
 import teaching_learning.identity.models  # noqa: F401

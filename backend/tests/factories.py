@@ -6,7 +6,10 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teaching_learning.approvals.models import ContentType, ContentVersion
+from teaching_learning.approvals.service import create_content_version
 from teaching_learning.assessments.models import Exercise, ExerciseType, Task
+from teaching_learning.identity.models import UserRole
 from teaching_learning.workflows.schemas import CourseChunk, Gap, UserSnapshot
 from tests.support import CourseDto, TaskDto
 
@@ -83,9 +86,35 @@ async def create_student_task(
     """Persist a minimal assigned task and its complete exercise set."""
 
     version_id = uuid4()
-    task = Task(student_id=student_id, version_id=version_id, status=status)
+    task = Task(
+        student_id=student_id,
+        owner_id=student_id,
+        owner_role=UserRole.STUDENT,
+        version_id=None,
+        status=status,
+    )
     session.add(task)
     await session.flush()
+    session.add(
+        ContentVersion(
+            id=version_id,
+            task_id=task.id,
+            version_number=1,
+            content_type=ContentType.STUDENT_REVIEW,
+            content={
+                "audience": "student",
+                "title": "Assessment",
+                "sections": [
+                    {
+                        "heading": "Exercise set",
+                        "body": "Server-authored assessment exercises.",
+                    }
+                ],
+            },
+        )
+    )
+    await session.flush()
+    task.version_id = version_id
     session.add(
         Exercise(
             id=OBJECTIVE_EXERCISE_ID,
@@ -121,7 +150,61 @@ async def create_student_task(
             )
         )
     await session.commit()
-    return TaskDto(id=task.id, version_id=version_id, status=status)
+    return TaskDto(
+        id=task.id,
+        version_id=version_id,
+        status=status,
+        owner_id=student_id,
+        owner_role=UserRole.STUDENT,
+    )
+
+
+async def create_waiting_approval_task(
+    session: AsyncSession,
+    *,
+    owner_id: UUID,
+    owner_role: UserRole = UserRole.STUDENT,
+    content: dict[str, object] | None = None,
+) -> TaskDto:
+    """Persist an owned task with one strict current content version."""
+
+    task = Task(
+        student_id=owner_id if owner_role is UserRole.STUDENT else None,
+        owner_id=owner_id,
+        owner_role=owner_role,
+        version_id=None,
+        status="draft",
+    )
+    session.add(task)
+    await session.commit()
+    content_type = (
+        ContentType.STUDENT_REVIEW
+        if owner_role is UserRole.STUDENT
+        else ContentType.TEACHER_MATERIAL
+    )
+    payload = content or {
+        "audience": owner_role.value,
+        "title": "Newton's second law",
+        "sections": [
+            {
+                "heading": "Core idea",
+                "body": "Force equals mass times acceleration.",
+            }
+        ],
+    }
+    version = await create_content_version(
+        session,
+        task_id=task.id,
+        content_type=content_type,
+        content=payload,
+    )
+    return TaskDto(
+        id=task.id,
+        version_id=version.id,
+        status="waiting_approval",
+        owner_id=owner_id,
+        owner_role=owner_role.value,
+    )
 
 
 def answer_payload(
