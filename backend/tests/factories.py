@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from fastapi.testclient import TestClient
 from httpx import Response
 
+from teaching_learning.workflows.schemas import CourseChunk, Gap, UserSnapshot
 from tests.support import CourseDto
 
 
@@ -64,3 +65,30 @@ def create_course(
     assert response.status_code == 201, response.text
     payload = response.json()
     return CourseDto(id=UUID(payload["id"]), invite_code=payload["invite_code"])
+
+
+def valid_understanding_state() -> dict[str, object]:
+    """Build the smallest representative S3 input."""
+
+    return {
+        "learning_goal": "Understand Newton's second law",
+        "user_snapshot": UserSnapshot(grade="Grade 10", learning_level="foundation"),
+        "course_chunks": [
+            CourseChunk(text="Force equals mass times acceleration.", source="p. 2")
+        ],
+        "current_information_required": False,
+    }
+
+
+def valid_research_state() -> dict[str, object]:
+    """Build the smallest representative S5 input."""
+
+    return {
+        "gaps": [
+            Gap(
+                knowledge_point="Current applications",
+                reason="Course content is incomplete",
+                requires_current_info=True,
+            )
+        ]
+    }

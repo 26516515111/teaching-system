@@ -4,7 +4,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import PositiveInt, PostgresDsn, RedisDsn, SecretStr, field_validator
+from pydantic import (
+    PositiveFloat,
+    PositiveInt,
+    PostgresDsn,
+    RedisDsn,
+    SecretStr,
+    field_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,6 +30,16 @@ class Settings(BaseSettings):
     max_ooxml_uncompressed_bytes: PositiveInt = 100 * 1024 * 1024
     access_token_ttl_minutes: PositiveInt = 15
     refresh_token_ttl_days: PositiveInt = 30
+    chat_api_key: SecretStr | None = None
+    chat_base_url: str = "https://api.openai.com/v1"
+    chat_model: str = "gpt-4.1-mini"
+    chat_timeout_seconds: PositiveFloat = 30.0
+    chat_max_connections: PositiveInt = 20
+    tavily_api_key: SecretStr | None = None
+    tavily_base_url: str = "https://api.tavily.com"
+    search_timeout_seconds: PositiveFloat = 15.0
+    search_max_connections: PositiveInt = 20
+    search_max_results: PositiveInt = 3
 
     @field_validator("app_secret_key")
     @classmethod
