@@ -1,0 +1,32 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link, useOutletContext, useParams } from "react-router-dom";
+
+import { getCourse } from "../../api/courses";
+import type { AppOutletContext } from "../../app/AppShell";
+import { Problem } from "../auth/LoginPage";
+import { DocumentPanel } from "./DocumentPanel";
+
+export function CoursePage() {
+  const { courseId = "" } = useParams();
+  const { user } = useOutletContext<AppOutletContext>();
+  const course = useQuery({
+    queryKey: ["courses", courseId],
+    queryFn: () => getCourse(courseId),
+    enabled: Boolean(courseId),
+  });
+
+  if (course.isPending) return <p role="status">正在载入课程…</p>;
+  if (course.error) return <Problem error={course.error} />;
+  if (!course.data) return <p>课程不存在。</p>;
+
+  return (
+    <section>
+      <Link to="/courses">返回课程</Link>
+      <h1 style={{ marginBottom: "0.25rem" }}>{course.data.name}</h1>
+      <p style={{ marginTop: 0, color: "#5c667a" }}>
+        {course.data.subject} · {course.data.grade}
+      </p>
+      <DocumentPanel courseId={courseId} canManage={user.role === "teacher"} />
+    </section>
+  );
+}

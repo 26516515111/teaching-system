@@ -1,1 +1,160 @@
 import "@testing-library/jest-dom/vitest";
+
+import { QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render } from "@testing-library/react";
+import { RouterProvider } from "react-router-dom";
+import { afterEach, vi } from "vitest";
+
+import type { User } from "../src/api/auth";
+import type { Course, CourseDocument } from "../src/api/courses";
+import { createAppRouter } from "../src/app/router";
+import { createQueryClient } from "../src/app/queryClient";
+
+interface RenderAppOptions {
+  user?: User | null;
+  courses?: Course[];
+  course?: Course;
+  documents?: CourseDocument[];
+  initialEntries?: string[];
+}
+
+export function teacherUser(overrides: Partial<User> = {}): User {
+  return {
+    id: "11111111-1111-4111-8111-111111111111",
+    email: "teacher@example.test",
+    username: "physics_teacher",
+    role: "teacher",
+    display_name: "王老师",
+    grade: null,
+    learning_level: null,
+    subject: "物理",
+    teaching_grade: "高一",
+    teaching_style: "探究式",
+    ...overrides,
+  };
+}
+
+export function studentUser(overrides: Partial<User> = {}): User {
+  return {
+    id: "22222222-2222-4222-8222-222222222222",
+    email: "student@example.test",
+    username: "student_one",
+    role: "student",
+    display_name: "小林",
+    grade: "高一",
+    learning_level: "基础",
+    subject: null,
+    teaching_grade: null,
+    teaching_style: null,
+    ...overrides,
+  };
+}
+
+export function renderApp({
+  user = teacherUser(),
+  courses = [],
+  course,
+  documents = [],
+  initialEntries = ["/courses"],
+}: RenderAppOptions = {}) {
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/auth/me") {
+        return jsonResponse(
+          user ?? { type: "about:blank", title: "Unauthorized", status: 401 },
+          user ? 200 : 401,
+        );
+      }
+      if (url === "/api/auth/login" && method === "POST") {
+        return new Response(null, { status: 204 });
+      }
+      if (url === "/api/auth/register" && method === "POST") {
+        return jsonResponse(user ?? studentUser(), 201);
+      }
+      if (url === "/api/auth/logout" && method === "POST") {
+        return new Response(null, { status: 204 });
+      }
+      if (url === "/api/courses" && method === "GET") {
+        return jsonResponse(courses);
+      }
+      if (url === "/api/courses" && method === "POST") {
+        return jsonResponse(
+          {
+            id: "33333333-3333-4333-8333-333333333333",
+            teacher_id: teacherUser().id,
+            name: "新课程",
+            subject: "物理",
+            grade: "高一",
+            invite_code: "invite-code-123456",
+          },
+          201,
+        );
+      }
+      if (url === "/api/courses/join" && method === "POST") {
+        return jsonResponse(
+          {
+            id: "44444444-4444-4444-8444-444444444444",
+            course_id: course?.id ?? courses[0]?.id,
+            student_id: studentUser().id,
+            status: "active",
+          },
+          201,
+        );
+      }
+      if (course && url === `/api/courses/${course.id}`) {
+        return jsonResponse(course);
+      }
+      if (
+        course &&
+        url === `/api/courses/${course.id}/documents` &&
+        method === "GET"
+      ) {
+        return jsonResponse(documents);
+      }
+      if (
+        course &&
+        url === `/api/courses/${course.id}/documents` &&
+        method === "POST"
+      ) {
+        return jsonResponse(documents[0], 201);
+      }
+      if (
+        course &&
+        url.startsWith(`/api/courses/${course.id}/documents/`) &&
+        method === "DELETE"
+      ) {
+        return new Response(null, { status: 204 });
+      }
+
+      return jsonResponse(
+        { type: "about:blank", title: "Not found", status: 404 },
+        404,
+      );
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  const queryClient = createQueryClient();
+  const router = createAppRouter({ queryClient, initialEntries });
+  const result = render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { ...result, fetchMock, queryClient, router };
+}
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});

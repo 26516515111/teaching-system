@@ -1,0 +1,136 @@
+import { cleanup, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import type { Course, CourseDocument } from "../src/api/courses";
+import { renderApp, studentUser, teacherUser } from "./helpers";
+
+const course: Course = {
+  id: "55555555-5555-4555-8555-555555555555",
+  teacher_id: teacherUser().id,
+  name: "高中物理",
+  subject: "物理",
+  grade: "高一",
+};
+
+const document: CourseDocument = {
+  id: "66666666-6666-4666-8666-666666666666",
+  course_id: course.id,
+  uploader_id: teacherUser().id,
+  original_filename: "第一章.md",
+  mime_type: "text/markdown",
+  content_hash: "abc123",
+  state: "ready",
+  error_summary: null,
+  created_at: "2026-07-15T08:00:00Z",
+  updated_at: "2026-07-15T08:00:00Z",
+};
+
+describe("course workspace", () => {
+  it("shows create course for teachers and join course for students", async () => {
+    renderApp({ user: teacherUser(), courses: [] });
+    expect(
+      await screen.findByRole("button", { name: "创建课程" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "加入课程" }),
+    ).not.toBeInTheDocument();
+
+    cleanup();
+    renderApp({ user: studentUser(), courses: [] });
+    expect(
+      await screen.findByRole("button", { name: "加入课程" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "创建课程" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("creates a course from an accessible dialog", async () => {
+    const user = userEvent.setup();
+    const { fetchMock } = renderApp({ user: teacherUser(), courses: [] });
+
+    await user.click(await screen.findByRole("button", { name: "创建课程" }));
+    const dialog = screen.getByRole("dialog", { name: "创建课程" });
+    expect(dialog).toBeVisible();
+    await user.type(screen.getByLabelText("课程名称"), "力学基础");
+    await user.type(screen.getByLabelText("学科"), "物理");
+    await user.type(screen.getByLabelText("年级"), "高一");
+    await user.click(screen.getByRole("button", { name: "确认创建" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/courses",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({
+            name: "力学基础",
+            subject: "物理",
+            grade: "高一",
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("shows document controls only to teachers", async () => {
+    renderApp({
+      user: teacherUser(),
+      courses: [course],
+      course,
+      documents: [document],
+      initialEntries: [`/courses/${course.id}`],
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "高中物理" }),
+    ).toBeVisible();
+    expect(screen.getByLabelText("上传课程资料")).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: "删除 第一章.md" }),
+    ).toBeVisible();
+
+    cleanup();
+    renderApp({
+      user: studentUser(),
+      courses: [course],
+      course,
+      documents: [document],
+      initialEntries: [`/courses/${course.id}`],
+    });
+
+    expect(await screen.findByText("第一章.md")).toBeVisible();
+    expect(screen.getByText("已就绪")).toBeVisible();
+    expect(screen.queryByLabelText("上传课程资料")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "删除 第一章.md" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("uploads documents as FormData without a JSON content type", async () => {
+    const user = userEvent.setup();
+    const { fetchMock } = renderApp({
+      user: teacherUser(),
+      courses: [course],
+      course,
+      documents: [document],
+      initialEntries: [`/courses/${course.id}`],
+    });
+    const file = new File(["# Lesson"], "lesson.md", {
+      type: "text/markdown",
+    });
+
+    await user.upload(await screen.findByLabelText("上传课程资料"), file);
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          url === `/api/courses/${course.id}/documents` &&
+          init?.method === "POST",
+      );
+      expect(call).toBeDefined();
+      expect(call?.[1]?.body).toBeInstanceOf(FormData);
+      expect(new Headers(call?.[1]?.headers).has("Content-Type")).toBe(false);
+    });
+  });
+});

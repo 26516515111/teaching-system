@@ -1,7 +1,15 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { RouterProvider } from "react-router-dom";
+
+import { queryClient } from "./app/queryClient";
+import { createAppRouter } from "./app/router";
+
+const router = createAppRouter({ queryClient });
+
 export function App() {
   return (
-    <main>
-      <h1>教学工作台</h1>
-    </main>
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
   );
 }
