@@ -14,6 +14,7 @@ interface RenderAppOptions {
   user?: User | null;
   courses?: Course[];
   coursesStatus?: number;
+  joinStatus?: number;
   course?: Course;
   courseStatus?: number;
   documents?: CourseDocument[];
@@ -57,6 +58,7 @@ export function renderApp({
   user = teacherUser(),
   courses = [],
   coursesStatus = 200,
+  joinStatus = 201,
   course,
   courseStatus = 200,
   documents = [],
@@ -101,6 +103,7 @@ export function renderApp({
         );
       }
       if (url === "/api/courses/join" && method === "POST") {
+        if (joinStatus !== 201) return problemResponse(joinStatus);
         return jsonResponse(
           {
             id: "44444444-4444-4444-8444-444444444444",
@@ -108,7 +111,7 @@ export function renderApp({
             student_id: studentUser().id,
             status: "active",
           },
-          201,
+          joinStatus,
         );
       }
       if (course && url === `/api/courses/${course.id}`) {

@@ -81,21 +81,37 @@ function SessionExpiryWatcher() {
   const client = useQueryClient();
   const navigate = useNavigate();
 
-  useEffect(
-    () =>
-      client.getQueryCache().subscribe((event) => {
-        if (
-          event.type === "updated" &&
-          event.query.queryKey[0] !== "session" &&
-          event.query.state.error instanceof ApiProblem &&
-          event.query.state.error.status === 401
-        ) {
-          client.removeQueries({ queryKey: ["session"] });
-          void navigate("/login", { replace: true });
+  useEffect(() => {
+    let isRedirecting = false;
+    const expireSession = (error: unknown) => {
+      if (
+        !isRedirecting &&
+        error instanceof ApiProblem &&
+        error.status === 401
+      ) {
+        isRedirecting = true;
+        client.removeQueries({ queryKey: ["session"] });
+        void navigate("/login", { replace: true });
+      }
+    };
+    const unsubscribeQueries = client.getQueryCache().subscribe((event) => {
+      if (event.type === "updated" && event.query.queryKey[0] !== "session") {
+        expireSession(event.query.state.error);
+      }
+    });
+    const unsubscribeMutations = client
+      .getMutationCache()
+      .subscribe((event) => {
+        if (event.type === "updated") {
+          expireSession(event.mutation.state.error);
         }
-      }),
-    [client, navigate],
-  );
+      });
+
+    return () => {
+      unsubscribeQueries();
+      unsubscribeMutations();
+    };
+  }, [client, navigate]);
 
   return null;
 }

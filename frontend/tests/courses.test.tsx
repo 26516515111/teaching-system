@@ -93,6 +93,17 @@ describe("course workspace", () => {
     );
   });
 
+  it("returns to login when joining reports an expired session", async () => {
+    const user = userEvent.setup();
+    renderApp({ user: studentUser(), courses: [], joinStatus: 401 });
+
+    await user.click(await screen.findByRole("button", { name: "加入课程" }));
+    await user.type(screen.getByLabelText("邀请码"), "invite-code-123456");
+    await user.click(screen.getByRole("button", { name: "确认加入" }));
+
+    expect(await screen.findByRole("heading", { name: "登录" })).toBeVisible();
+  });
+
   it("shows document controls only to teachers", async () => {
     renderApp({
       user: teacherUser(),
