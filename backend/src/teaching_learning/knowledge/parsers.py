@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Protocol
@@ -17,6 +18,13 @@ from teaching_learning.knowledge.document_formats import (
     PDF_MIME,
     PPTX_MIME,
     TEXT_MIME,
+)
+from teaching_learning.knowledge.pdf_preflight import (
+    PDF_MAX_CONTENT_STREAM_RATIO,
+    PDF_MAX_DECODED_CONTENT_BYTES,
+    PDF_MAX_ENCODED_CONTENT_BYTES,
+    PdfContentBudgetError,
+    preflight_pdf_page_contents,
 )
 
 DEFAULT_MAX_EXTRACTED_CHARACTERS = 2_000_000
@@ -49,6 +57,9 @@ class Parser(Protocol):
         max_extracted_characters: int,
         max_pages: int,
         max_blocks: int,
+        max_pdf_encoded_stream_bytes: int,
+        max_pdf_decoded_stream_bytes: int,
+        max_pdf_stream_ratio: int,
     ) -> list[TextBlock]: ...
 
 
@@ -75,24 +86,53 @@ def parse_document(
     max_extracted_characters: int = DEFAULT_MAX_EXTRACTED_CHARACTERS,
     max_pages: int = DEFAULT_MAX_PAGES,
     max_blocks: int = DEFAULT_MAX_BLOCKS,
+    max_pdf_encoded_stream_bytes: int = PDF_MAX_ENCODED_CONTENT_BYTES,
+    max_pdf_decoded_stream_bytes: int = PDF_MAX_DECODED_CONTENT_BYTES,
+    max_pdf_stream_ratio: int = PDF_MAX_CONTENT_STREAM_RATIO,
 ) -> list[TextBlock]:
     """Parse one supported binary payload into non-empty located blocks."""
 
-    parsers = {
-        PDF_MIME: _parse_pdf,
+    parsers: dict[
+        str,
+        Callable[[bytes, str, _ExtractionBudget, int], list[TextBlock]],
+    ] = {
         DOCX_MIME: _parse_docx,
         PPTX_MIME: _parse_pptx,
         TEXT_MIME: _parse_text,
         MARKDOWN_MIME: _parse_markdown,
     }
     parser = parsers.get(mime_type)
-    if parser is None:
+    if mime_type != PDF_MIME and parser is None:
         raise DocumentParseError("unsupported_document_type")
-    if min(max_extracted_characters, max_pages, max_blocks) < 0:
+    if (
+        min(
+            max_extracted_characters,
+            max_pages,
+            max_blocks,
+            max_pdf_encoded_stream_bytes,
+            max_pdf_decoded_stream_bytes,
+            max_pdf_stream_ratio,
+        )
+        < 0
+    ):
         raise DocumentParseError("invalid_document_limits")
     budget = _ExtractionBudget(max_extracted_characters, max_blocks)
     try:
-        blocks = parser(data, mime_type, budget, max_pages)
+        if mime_type == PDF_MIME:
+            blocks = _parse_pdf(
+                data,
+                mime_type,
+                budget,
+                max_pages,
+                max_pdf_encoded_stream_bytes,
+                max_pdf_decoded_stream_bytes,
+                max_pdf_stream_ratio,
+            )
+        else:
+            assert parser is not None
+            blocks = parser(data, mime_type, budget, max_pages)
+    except PdfContentBudgetError as error:
+        raise DocumentParseError(str(error)) from error
     except DocumentParseError:
         raise
     except Exception as error:
@@ -104,11 +144,30 @@ def parse_document(
 
 
 def _parse_pdf(
-    data: bytes, mime_type: str, budget: _ExtractionBudget, max_pages: int
+    data: bytes,
+    mime_type: str,
+    budget: _ExtractionBudget,
+    max_pages: int,
+    max_encoded_stream_bytes: int,
+    max_decoded_stream_bytes: int,
+    max_stream_ratio: int,
 ) -> list[TextBlock]:
     reader = PdfReader(BytesIO(data))
     if len(reader.pages) > max_pages:
         raise DocumentParseError("document_page_limit_exceeded")
+    total_encoded = 0
+    total_decoded = 0
+    for page in reader.pages:
+        encoded, decoded = preflight_pdf_page_contents(
+            page,
+            max_encoded_bytes=max_encoded_stream_bytes - total_encoded,
+            max_decoded_bytes=max_decoded_stream_bytes - total_decoded,
+            max_compression_ratio=max_stream_ratio,
+        )
+        total_encoded += encoded
+        total_decoded += decoded
+        if total_decoded > max(total_encoded * max_stream_ratio, 1):
+            raise DocumentParseError("document_pdf_content_stream_limit_exceeded")
     blocks: list[TextBlock] = []
     for page_number, page in enumerate(reader.pages, start=1):
         text = (page.extract_text() or "").strip()

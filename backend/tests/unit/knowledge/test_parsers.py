@@ -1,9 +1,15 @@
 """Behavioral tests for supported document parsers."""
 
+import base64
+import zlib
 from collections.abc import Callable
+from io import BytesIO
 from pathlib import Path
 
 import pytest
+from pypdf import PdfReader, PdfWriter
+from pypdf._page import PageObject
+from pypdf.generic import ArrayObject, EncodedStreamObject, NameObject
 
 from teaching_learning.knowledge.document_formats import SUPPORTED_DOCUMENT_TYPES
 from teaching_learning.knowledge.parsers import (
@@ -15,6 +21,7 @@ from teaching_learning.knowledge.parsers import (
     DocumentParseError,
     parse_document,
 )
+from teaching_learning.knowledge.pdf_preflight import preflight_pdf_page_contents
 from teaching_learning.knowledge.service import ALLOWED_DOCUMENT_TYPES
 
 
@@ -135,3 +142,88 @@ def test_pdf_parser_rejects_page_budget_before_extraction(
             max_pages=0,
             max_blocks=10,
         )
+
+
+def test_pdf_decoded_content_budget_rejects_before_extract_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    stream = EncodedStreamObject()
+    stream._data = zlib.compress(b"BT (safe) Tj ET " + b" " * 100_000)  # noqa: SLF001
+    stream[NameObject("/Filter")] = NameObject("/FlateDecode")
+    page[NameObject("/Contents")] = writer._add_object(stream)  # noqa: SLF001
+    output = BytesIO()
+    writer.write(output)
+    extract_called = False
+    unbounded_decode_called = False
+
+    def forbidden_extract(self: PageObject, *args: object, **kwargs: object) -> str:
+        del self, args, kwargs
+        nonlocal extract_called
+        extract_called = True
+        raise AssertionError("extract_text must not run before PDF stream preflight")
+
+    def forbidden_get_data(self: EncodedStreamObject) -> bytes:
+        del self
+        nonlocal unbounded_decode_called
+        unbounded_decode_called = True
+        raise AssertionError(
+            "pypdf get_data must not decompress before budget rejection"
+        )
+
+    monkeypatch.setattr(PageObject, "extract_text", forbidden_extract)
+    monkeypatch.setattr(EncodedStreamObject, "get_data", forbidden_get_data)
+
+    with pytest.raises(
+        DocumentParseError, match="^document_pdf_content_stream_limit_exceeded$"
+    ):
+        parse_document(
+            output.getvalue(),
+            PDF_MIME,
+            max_pdf_encoded_stream_bytes=10_000,
+            max_pdf_decoded_stream_bytes=1_024,
+            max_pdf_stream_ratio=20,
+        )
+
+    assert extract_called is False
+    assert unbounded_decode_called is False
+
+
+def test_pdf_preflight_handles_multiple_indirect_filter_chains_without_length() -> None:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    first_plain = b"BT (first) Tj ET"
+    first_stream = EncodedStreamObject()
+    first_stream._data = zlib.compress(first_plain)  # noqa: SLF001
+    first_stream[NameObject("/Filter")] = NameObject("/FlateDecode")
+    second_plain = b"BT (second) Tj ET"
+    second_stream = EncodedStreamObject()
+    second_stream._data = base64.a85encode(  # noqa: SLF001
+        zlib.compress(second_plain), adobe=True
+    )
+    second_stream[NameObject("/Filter")] = ArrayObject(
+        [NameObject("/ASCII85Decode"), NameObject("/FlateDecode")]
+    )
+    page[NameObject("/Contents")] = ArrayObject(
+        [writer._add_object(first_stream), writer._add_object(second_stream)]  # noqa: SLF001
+    )
+    output = BytesIO()
+    writer.write(output)
+    parsed_page = PdfReader(BytesIO(output.getvalue())).pages[0]
+    raw_contents = parsed_page.raw_get("/Contents")
+    assert isinstance(raw_contents, ArrayObject)
+    for reference in raw_contents:
+        stream = reference.get_object()
+        if "/Length" in stream:
+            del stream["/Length"]
+
+    encoded, decoded = preflight_pdf_page_contents(
+        parsed_page,
+        max_encoded_bytes=10_000,
+        max_decoded_bytes=10_000,
+        max_compression_ratio=100,
+    )
+
+    assert encoded > 0
+    assert decoded == len(first_plain) + len(second_plain)

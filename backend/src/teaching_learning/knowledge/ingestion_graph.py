@@ -30,6 +30,11 @@ from teaching_learning.knowledge.parsers import (
     TextBlock,
     parse_document,
 )
+from teaching_learning.knowledge.pdf_preflight import (
+    PDF_MAX_CONTENT_STREAM_RATIO,
+    PDF_MAX_DECODED_CONTENT_BYTES,
+    PDF_MAX_ENCODED_CONTENT_BYTES,
+)
 from teaching_learning.providers.embeddings import (
     EmbeddingBatchError,
     EmbeddingProvider,
@@ -72,6 +77,9 @@ class IngestionDependencies:
     max_blocks: int = 20_000
     max_chunks: int = 10_000
     max_embedding_batch_size: int = 64
+    max_pdf_encoded_stream_bytes: int = PDF_MAX_ENCODED_CONTENT_BYTES
+    max_pdf_decoded_stream_bytes: int = PDF_MAX_DECODED_CONTENT_BYTES
+    max_pdf_stream_ratio: int = PDF_MAX_CONTENT_STREAM_RATIO
     parser_version: str = "structured-v1"
     chunker_version: str = "character-v1"
 
@@ -85,6 +93,9 @@ class IngestionDependencies:
                 self.max_blocks,
                 self.max_chunks,
                 self.max_embedding_batch_size,
+                self.max_pdf_encoded_stream_bytes,
+                self.max_pdf_decoded_stream_bytes,
+                self.max_pdf_stream_ratio,
             )
             <= 0
         ):
@@ -107,6 +118,9 @@ def _pipeline_fingerprint(
         "max_blocks": dependencies.max_blocks,
         "max_chunks": dependencies.max_chunks,
         "embedding_model_key": dependencies.embedding_provider.model_key,
+        "max_pdf_encoded_stream_bytes": dependencies.max_pdf_encoded_stream_bytes,
+        "max_pdf_decoded_stream_bytes": dependencies.max_pdf_decoded_stream_bytes,
+        "max_pdf_stream_ratio": dependencies.max_pdf_stream_ratio,
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
@@ -200,6 +214,13 @@ async def parse_node(
                 max_extracted_characters=dependencies.max_extracted_characters,
                 max_pages=dependencies.max_pages,
                 max_blocks=dependencies.max_blocks,
+                max_pdf_encoded_stream_bytes=(
+                    dependencies.max_pdf_encoded_stream_bytes
+                ),
+                max_pdf_decoded_stream_bytes=(
+                    dependencies.max_pdf_decoded_stream_bytes
+                ),
+                max_pdf_stream_ratio=dependencies.max_pdf_stream_ratio,
             )
             if not blocks:
                 raise DocumentParseError("document_has_no_extractable_text")

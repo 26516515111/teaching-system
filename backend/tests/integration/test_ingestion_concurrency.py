@@ -34,8 +34,20 @@ class StaticParser:
         max_extracted_characters: int,
         max_pages: int,
         max_blocks: int,
+        max_pdf_encoded_stream_bytes: int,
+        max_pdf_decoded_stream_bytes: int,
+        max_pdf_stream_ratio: int,
     ) -> list[TextBlock]:
-        del data, mime_type, max_extracted_characters, max_pages, max_blocks
+        del (
+            data,
+            mime_type,
+            max_extracted_characters,
+            max_pages,
+            max_blocks,
+            max_pdf_encoded_stream_bytes,
+            max_pdf_decoded_stream_bytes,
+            max_pdf_stream_ratio,
+        )
         return [TextBlock("race safe content", {"line": 1}, {"kind": "line"})]
 
 
