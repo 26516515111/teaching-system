@@ -2,8 +2,14 @@ import json
 from datetime import UTC, datetime
 
 import pytest
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
-from teaching_learning.providers.search import SearchResult
+from teaching_learning.providers.search import (
+    SearchRateLimitError,
+    SearchResponseError,
+    SearchResult,
+    SearchTimeoutError,
+)
 from teaching_learning.workflows.research_graph import build_research_graph
 from teaching_learning.workflows.schemas import (
     CourseChunk,
@@ -116,12 +122,91 @@ async def test_second_round_results_set_attempts_two() -> None:
 
 @pytest.mark.asyncio
 async def test_invalid_provider_payload_is_not_put_in_state() -> None:
-    search = FakeSearch([[{"secret": "raw-payload"}], RuntimeError("secret-error")])
+    search = FakeSearch([[{"secret": "raw-payload"}]])
     state = await build_research_graph(search).ainvoke({"gaps": gaps()})
     assert state["research_status"] == ResearchStatus.UNAVAILABLE
     assert state["web_sources"] == []
     assert "secret" not in str(state)
     assert not any(isinstance(value, Exception) for value in state.values())
+
+
+@pytest.mark.asyncio
+async def test_permanent_search_failure_is_not_retried() -> None:
+    search = FakeSearch([SearchResponseError("search_provider_error")])
+    state = await build_research_graph(search).ainvoke({"gaps": gaps()})
+    assert len(search.calls) == 1
+    assert state["search_attempts"] == 1
+    assert state["research_status"] == ResearchStatus.UNAVAILABLE
+
+
+@pytest.mark.asyncio
+async def test_transient_search_failure_is_retried() -> None:
+    search = FakeSearch(
+        [SearchTimeoutError("search_timeout"), [result("https://example.test/source")]]
+    )
+    state = await build_research_graph(search).ainvoke({"gaps": gaps()})
+    assert len(search.calls) == 2
+    assert state["search_attempts"] == 2
+    assert state["research_status"] == ResearchStatus.AVAILABLE
+
+
+@pytest.mark.asyncio
+async def test_search_rate_limit_retries_with_backoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+
+    async def record_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr("asyncio.sleep", record_sleep)
+    search = FakeSearch(
+        [
+            SearchRateLimitError("search_rate_limited"),
+            [result("https://example.test/source")],
+        ]
+    )
+    state = await build_research_graph(search).ainvoke({"gaps": gaps()})
+    assert state["research_status"] == ResearchStatus.AVAILABLE
+    assert sleeps == [0.25]
+
+
+@pytest.mark.asyncio
+async def test_search_provider_programming_error_propagates() -> None:
+    search = FakeSearch([RuntimeError("provider bug")])
+    with pytest.raises(RuntimeError, match="provider bug"):
+        await build_research_graph(search).ainvoke({"gaps": gaps()})
+
+
+@pytest.mark.asyncio
+async def test_search_provider_contract_type_error_propagates() -> None:
+    search = FakeSearch([object()])
+    with pytest.raises(TypeError):
+        await build_research_graph(search).ainvoke({"gaps": gaps()})
+
+
+@pytest.mark.asyncio
+async def test_long_gap_fields_are_bounded_before_search() -> None:
+    long_gap = Gap.model_construct(
+        knowledge_point="k" * 250,
+        reason="r" * 600,
+        requires_current_info=False,
+    )
+    search = FakeSearch([[result("https://example.test/source")]])
+    state = await build_research_graph(search).ainvoke({"gaps": [long_gap]})
+    query, _ = search.calls[0]
+    assert len(query) <= 500
+    assert len(state["search_questions"][0].knowledge_point) <= 200
+
+
+@pytest.mark.asyncio
+async def test_available_state_round_trips_through_langgraph_serializer() -> None:
+    search = FakeSearch([[result("https://example.test/source")]])
+    state = await build_research_graph(search).ainvoke({"gaps": gaps()})
+    serializer = JsonPlusSerializer()
+    encoded = serializer.dumps_typed(state)
+    restored = serializer.loads_typed(encoded)
+    assert restored["web_sources"][0].url == "https://example.test/source"
 
 
 @pytest.mark.asyncio

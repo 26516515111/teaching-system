@@ -2,9 +2,10 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import (
+    Field,
     PositiveFloat,
     PositiveInt,
     PostgresDsn,
@@ -39,7 +40,7 @@ class Settings(BaseSettings):
     tavily_base_url: str = "https://api.tavily.com"
     search_timeout_seconds: PositiveFloat = 15.0
     search_max_connections: PositiveInt = 20
-    search_max_results: PositiveInt = 3
+    search_max_results: Annotated[int, Field(ge=1, le=3)] = 3
 
     @field_validator("app_secret_key")
     @classmethod

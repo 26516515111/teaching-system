@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import warnings
 from typing import TypedDict
 
@@ -18,7 +19,10 @@ with warnings.catch_warnings():
 
 from teaching_learning.providers.search import (
     SearchProvider,
+    SearchRateLimitError,
+    SearchResponseError,
     SearchResult,
+    SearchTransientError,
     normalize_url,
 )
 from teaching_learning.workflows.schemas import (
@@ -43,13 +47,17 @@ class ResearchState(TypedDict, total=False):
 
 def _questions(state: ResearchState, limit: int) -> list[SearchQuestion]:
     gaps = state.get("gaps", [])
-    questions = [
-        SearchQuestion(
-            query=f"{gap.knowledge_point}: {gap.reason}",
-            knowledge_point=gap.knowledge_point,
+    questions: list[SearchQuestion] = []
+    for gap in gaps[:limit]:
+        knowledge_point = " ".join(gap.knowledge_point.split())[:200] or "unknown"
+        reason_length = 500 - len(knowledge_point) - 2
+        reason = " ".join(gap.reason.split())[:reason_length] or "missing evidence"
+        questions.append(
+            SearchQuestion(
+                query=f"{knowledge_point}: {reason}",
+                knowledge_point=knowledge_point,
+            )
         )
-        for gap in gaps[:limit]
-    ]
     if state.get("current_information_required", False):
         goal = " ".join(state.get("learning_goal", "").split())[:400]
         current_question = SearchQuestion(
@@ -83,16 +91,38 @@ def build_research_graph(  # type: ignore[no-untyped-def]
                 "search_attempts": 0,
                 "research_status": ResearchStatus.NOT_REQUIRED,
             }
+        pending_questions = questions
         for attempt in range(1, 3):
             sources: list[WebSource] = []
             seen: set[str] = set()
-            for question in questions:
+            retryable_questions: list[SearchQuestion] = []
+            saw_rate_limit = False
+            for question in pending_questions:
                 try:
                     raw_results = await search_provider.ainvoke(
                         question.query, max_results=max_results
                     )
-                    validated = _RESULTS.validate_python(raw_results)[:max_results]
-                    for result in validated:
+                except SearchRateLimitError:
+                    saw_rate_limit = True
+                    if attempt == 1:
+                        retryable_questions.append(question)
+                    continue
+                except SearchTransientError:
+                    if attempt == 1:
+                        retryable_questions.append(question)
+                    continue
+                except SearchResponseError:
+                    continue
+                try:
+                    validated = _RESULTS.validate_python(raw_results[:max_results])
+                except ValidationError:
+                    continue
+                if not validated:
+                    if attempt == 1:
+                        retryable_questions.append(question)
+                    continue
+                for result in validated:
+                    try:
                         canonical = normalize_url(str(result.url))
                         if canonical in seen:
                             continue
@@ -103,11 +133,11 @@ def build_research_graph(  # type: ignore[no-untyped-def]
                             accessed_at=result.accessed_at,
                             knowledge_point=question.knowledge_point,
                         )
+                    except (ValueError, ValidationError):
+                        continue
+                    else:
                         seen.add(canonical)
                         sources.append(source)
-                except (Exception, ValidationError):
-                    # Provider details and payloads never enter graph state.
-                    continue
             if sources:
                 return {
                     "search_questions": questions,
@@ -115,6 +145,16 @@ def build_research_graph(  # type: ignore[no-untyped-def]
                     "search_attempts": attempt,
                     "research_status": ResearchStatus.AVAILABLE,
                 }
+            if not retryable_questions:
+                return {
+                    "search_questions": questions,
+                    "web_sources": [],
+                    "search_attempts": attempt,
+                    "research_status": ResearchStatus.UNAVAILABLE,
+                }
+            if saw_rate_limit:
+                await asyncio.sleep(0.25)
+            pending_questions = retryable_questions
         return {
             "search_questions": questions,
             "web_sources": [],

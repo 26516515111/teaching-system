@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, field_validator
+
+_HTTP_URL = TypeAdapter(HttpUrl)
 
 
 class StrictSchema(BaseModel):
@@ -13,8 +15,8 @@ class StrictSchema(BaseModel):
 
 
 class CourseChunk(StrictSchema):
-    text: str = Field(min_length=1)
-    source: str | None = None
+    text: str = Field(min_length=1, max_length=50_000)
+    source: str | None = Field(default=None, max_length=500)
 
 
 class UserSnapshot(StrictSchema):
@@ -28,8 +30,8 @@ class KnowledgePoint(StrictSchema):
 
 
 class Gap(StrictSchema):
-    knowledge_point: str = Field(min_length=1)
-    reason: str = Field(min_length=1)
+    knowledge_point: str = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=1, max_length=298)
     requires_current_info: bool = False
 
 
@@ -50,11 +52,16 @@ class SearchQuestion(StrictSchema):
 
 
 class WebSource(StrictSchema):
-    title: str = Field(min_length=1)
-    snippet: str = Field(min_length=1)
-    url: HttpUrl
+    title: str = Field(min_length=1, max_length=500)
+    snippet: str = Field(min_length=1, max_length=20_000)
+    url: str = Field(min_length=1, max_length=2083)
     accessed_at: datetime
-    knowledge_point: str = Field(min_length=1)
+    knowledge_point: str = Field(min_length=1, max_length=200)
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value: str) -> str:
+        return str(_HTTP_URL.validate_python(value))
 
     @field_validator("accessed_at")
     @classmethod
