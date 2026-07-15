@@ -26,7 +26,10 @@ from teaching_learning.knowledge.parsers import (
     DocumentParseError,
     parse_document,
 )
-from teaching_learning.knowledge.pdf_preflight import preflight_pdf_page_contents
+from teaching_learning.knowledge.pdf_preflight import (
+    PdfContentBudgetError,
+    preflight_pdf_page_contents,
+)
 from teaching_learning.knowledge.service import ALLOWED_DOCUMENT_TYPES
 
 
@@ -429,4 +432,132 @@ def test_pdf_object_count_budget_is_enforced(sample_pdf_bytes: bytes) -> None:
             sample_pdf_bytes,
             PDF_MIME,
             max_pdf_graph_objects=1,
+        )
+
+
+def test_shared_contents_form_still_preflights_nested_resource_bomb(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    nested_bomb = EncodedStreamObject()
+    nested_bomb._data = zlib.compress(b"BT ET" + b" " * 100_000)  # noqa: SLF001
+    nested_bomb[NameObject("/Filter")] = NameObject("/FlateDecode")
+    nested_bomb[NameObject("/Subtype")] = NameObject("/Form")
+    nested_bomb[NameObject("/Resources")] = DictionaryObject()
+    nested_reference = writer._add_object(nested_bomb)  # noqa: SLF001
+    shared_form = EncodedStreamObject()
+    shared_form._data = b"/Nested Do"  # noqa: SLF001
+    shared_form[NameObject("/Subtype")] = NameObject("/Form")
+    shared_form[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/XObject"): DictionaryObject(
+                {NameObject("/Nested"): nested_reference}
+            )
+        }
+    )
+    shared_reference = writer._add_object(shared_form)  # noqa: SLF001
+    page[NameObject("/Contents")] = shared_reference
+    page[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/XObject"): DictionaryObject(
+                {NameObject("/Shared"): shared_reference}
+            )
+        }
+    )
+    output = BytesIO()
+    writer.write(output)
+    calls = {"extract": 0, "get_data": 0}
+
+    def forbidden_extract(self: PageObject, *args: object, **kwargs: object) -> str:
+        del self, args, kwargs
+        calls["extract"] += 1
+        raise AssertionError("extract_text ran before role-specific resource traversal")
+
+    def forbidden_get_data(self: EncodedStreamObject) -> bytes:
+        del self
+        calls["get_data"] += 1
+        raise AssertionError("get_data ran before role-specific resource traversal")
+
+    monkeypatch.setattr(PageObject, "extract_text", forbidden_extract)
+    monkeypatch.setattr(EncodedStreamObject, "get_data", forbidden_get_data)
+
+    with pytest.raises(
+        DocumentParseError, match="^document_pdf_content_stream_limit_exceeded$"
+    ):
+        parse_document(
+            output.getvalue(),
+            PDF_MIME,
+            max_pdf_decoded_stream_bytes=1_024,
+            max_pdf_stream_ratio=20,
+        )
+
+    assert calls == {"extract": 0, "get_data": 0}
+
+
+def test_shared_stream_multiple_roles_is_decoded_once_without_false_cycle() -> None:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    shared_data = b"BT ET"
+    shared_form = EncodedStreamObject()
+    shared_form._data = shared_data  # noqa: SLF001
+    shared_form[NameObject("/Subtype")] = NameObject("/Form")
+    shared_form[NameObject("/Resources")] = DictionaryObject()
+    shared_reference = writer._add_object(shared_form)  # noqa: SLF001
+    page[NameObject("/Contents")] = shared_reference
+    page[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/XObject"): DictionaryObject(
+                {NameObject("/Shared"): shared_reference}
+            )
+        }
+    )
+    output = BytesIO()
+    writer.write(output)
+
+    encoded, decoded = preflight_pdf_page_contents(
+        PdfReader(BytesIO(output.getvalue())).pages[0],
+        max_encoded_bytes=100,
+        max_decoded_bytes=100,
+        max_compression_ratio=100,
+    )
+
+    assert encoded == len(shared_data)
+    assert decoded == len(shared_data)
+
+
+def test_shared_stream_cross_role_cycle_is_rejected() -> None:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    shared_form = EncodedStreamObject()
+    shared_form._data = b"/Self Do"  # noqa: SLF001
+    shared_form[NameObject("/Subtype")] = NameObject("/Form")
+    shared_reference = writer._add_object(shared_form)  # noqa: SLF001
+    shared_form[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/XObject"): DictionaryObject(
+                {NameObject("/Self"): shared_reference}
+            )
+        }
+    )
+    page[NameObject("/Contents")] = shared_reference
+    page[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/XObject"): DictionaryObject(
+                {NameObject("/Shared"): shared_reference}
+            )
+        }
+    )
+    output = BytesIO()
+    writer.write(output)
+
+    with pytest.raises(
+        PdfContentBudgetError,
+        match="^document_pdf_object_graph_limit_exceeded$",
+    ):
+        preflight_pdf_page_contents(
+            PdfReader(BytesIO(output.getvalue())).pages[0],
+            max_encoded_bytes=100,
+            max_decoded_bytes=100,
+            max_compression_ratio=100,
         )

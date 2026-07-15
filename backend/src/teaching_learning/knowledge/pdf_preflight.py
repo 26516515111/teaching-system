@@ -19,6 +19,7 @@ PDF_MAX_TEXT_GRAPH_DEPTH = 32
 PDF_MAX_TEXT_GRAPH_OBJECTS = 10_000
 _DECODE_CHUNK_BYTES = 64 * 1024
 _ObjectKey = tuple[object, ...]
+_SemanticKey = tuple[_ObjectKey, str]
 
 
 class PdfContentBudgetError(ValueError):
@@ -37,8 +38,10 @@ class PdfTextExtractionPreflight:
     total_encoded: int = 0
     total_decoded: int = 0
     object_count: int = 0
-    _visited: set[_ObjectKey] = field(default_factory=set)
+    _visited: set[_SemanticKey] = field(default_factory=set)
     _active: set[_ObjectKey] = field(default_factory=set)
+    _counted: set[_ObjectKey] = field(default_factory=set)
+    _decoded_streams: set[_ObjectKey] = field(default_factory=set)
 
     def preflight_page(self, page: PageObject) -> None:
         """Visit content, Form XObjects, and font streams used by extraction."""
@@ -56,6 +59,7 @@ class PdfTextExtractionPreflight:
         value: object,
         *,
         depth: int,
+        role: str,
         handler: Callable[[object, int], None],
     ) -> None:
         if depth > self.max_depth:
@@ -66,17 +70,20 @@ class PdfTextExtractionPreflight:
             return
         if key in self._active:
             self._graph_limit()
-        if key in self._visited:
+        semantic_key = (key, role)
+        if semantic_key in self._visited:
             return
-        self.object_count += 1
-        if self.object_count > self.max_objects:
-            self._graph_limit()
+        if key not in self._counted:
+            self.object_count += 1
+            if self.object_count > self.max_objects:
+                self._graph_limit()
+            self._counted.add(key)
         self._active.add(key)
         try:
             handler(resolved, depth)
         finally:
             self._active.discard(key)
-        self._visited.add(key)
+        self._visited.add(semantic_key)
 
     def _object_key_and_value(self, value: object) -> tuple[_ObjectKey | None, object]:
         reference = (
@@ -106,7 +113,7 @@ class PdfTextExtractionPreflight:
                 raise PdfContentBudgetError("document_parse_failed")
             self._preflight_stream(resolved, depth=current_depth + 1)
 
-        self._visit(value, depth=depth, handler=handle)
+        self._visit(value, depth=depth, role="contents", handler=handle)
 
     def _visit_resources(self, value: object, *, depth: int) -> None:
         def handle(resolved: object, current_depth: int) -> None:
@@ -116,22 +123,25 @@ class PdfTextExtractionPreflight:
                 self._visit_mapping(
                     resolved.raw_get("/Font"),
                     depth=current_depth + 1,
+                    role="font_mapping",
                     child_visitor=self._visit_font,
                 )
             if "/XObject" in resolved:
                 self._visit_mapping(
                     resolved.raw_get("/XObject"),
                     depth=current_depth + 1,
+                    role="xobject_mapping",
                     child_visitor=self._visit_xobject,
                 )
 
-        self._visit(value, depth=depth, handler=handle)
+        self._visit(value, depth=depth, role="resources", handler=handle)
 
     def _visit_mapping(
         self,
         value: object,
         *,
         depth: int,
+        role: str,
         child_visitor: Callable[..., None],
     ) -> None:
         def handle(resolved: object, current_depth: int) -> None:
@@ -140,7 +150,7 @@ class PdfTextExtractionPreflight:
             for child in resolved.values():
                 child_visitor(child, depth=current_depth + 1)
 
-        self._visit(value, depth=depth, handler=handle)
+        self._visit(value, depth=depth, role=role, handler=handle)
 
     def _visit_font(self, value: object, *, depth: int) -> None:
         def handle(resolved: object, current_depth: int) -> None:
@@ -158,7 +168,7 @@ class PdfTextExtractionPreflight:
                     resolved.raw_get("/FontDescriptor"), depth=current_depth + 1
                 )
 
-        self._visit(value, depth=depth, handler=handle)
+        self._visit(value, depth=depth, role="font", handler=handle)
 
     def _visit_font_descriptor(self, value: object, *, depth: int) -> None:
         def handle(resolved: object, current_depth: int) -> None:
@@ -169,7 +179,7 @@ class PdfTextExtractionPreflight:
                     resolved.raw_get("/FontFile"), depth=current_depth + 1
                 )
 
-        self._visit(value, depth=depth, handler=handle)
+        self._visit(value, depth=depth, role="font_descriptor", handler=handle)
 
     def _visit_font_stream(self, value: object, *, depth: int) -> None:
         def handle(resolved: object, current_depth: int) -> None:
@@ -177,7 +187,7 @@ class PdfTextExtractionPreflight:
                 raise PdfContentBudgetError("document_parse_failed")
             self._preflight_stream(resolved, depth=current_depth + 1)
 
-        self._visit(value, depth=depth, handler=handle)
+        self._visit(value, depth=depth, role="font_stream", handler=handle)
 
     def _visit_xobject(self, value: object, *, depth: int) -> None:
         def handle(resolved: object, current_depth: int) -> None:
@@ -191,11 +201,14 @@ class PdfTextExtractionPreflight:
                     resolved.raw_get("/Resources"), depth=current_depth + 1
                 )
 
-        self._visit(value, depth=depth, handler=handle)
+        self._visit(value, depth=depth, role="xobject", handler=handle)
 
     def _preflight_stream(self, stream: StreamObject, *, depth: int) -> None:
         if depth > self.max_depth:
             self._graph_limit()
+        key, _ = self._object_key_and_value(stream)
+        if key is not None and key in self._decoded_streams:
+            return
         encoded = bytes(stream._data)  # noqa: SLF001 - avoids unbounded get_data()
         self.total_encoded += len(encoded)
         if self.total_encoded > self.max_encoded_bytes:
@@ -214,6 +227,8 @@ class PdfTextExtractionPreflight:
             self._stream_limit()
         if self.total_decoded > max(self.total_encoded * self.max_compression_ratio, 1):
             self._stream_limit()
+        if key is not None:
+            self._decoded_streams.add(key)
 
     @staticmethod
     def _stream_limit() -> None:
