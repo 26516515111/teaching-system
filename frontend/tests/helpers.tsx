@@ -13,8 +13,11 @@ import { createQueryClient } from "../src/app/queryClient";
 interface RenderAppOptions {
   user?: User | null;
   courses?: Course[];
+  coursesStatus?: number;
   course?: Course;
+  courseStatus?: number;
   documents?: CourseDocument[];
+  documentsStatus?: number;
   initialEntries?: string[];
 }
 
@@ -53,8 +56,11 @@ export function studentUser(overrides: Partial<User> = {}): User {
 export function renderApp({
   user = teacherUser(),
   courses = [],
+  coursesStatus = 200,
   course,
+  courseStatus = 200,
   documents = [],
+  documentsStatus = 200,
   initialEntries = ["/courses"],
 }: RenderAppOptions = {}) {
   const fetchMock = vi.fn(
@@ -78,6 +84,7 @@ export function renderApp({
         return new Response(null, { status: 204 });
       }
       if (url === "/api/courses" && method === "GET") {
+        if (coursesStatus !== 200) return problemResponse(coursesStatus);
         return jsonResponse(courses);
       }
       if (url === "/api/courses" && method === "POST") {
@@ -105,6 +112,7 @@ export function renderApp({
         );
       }
       if (course && url === `/api/courses/${course.id}`) {
+        if (courseStatus !== 200) return problemResponse(courseStatus);
         return jsonResponse(course);
       }
       if (
@@ -112,6 +120,7 @@ export function renderApp({
         url === `/api/courses/${course.id}/documents` &&
         method === "GET"
       ) {
+        if (documentsStatus !== 200) return problemResponse(documentsStatus);
         return jsonResponse(documents);
       }
       if (
@@ -154,7 +163,20 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+function problemResponse(status: number) {
+  return jsonResponse(
+    {
+      type: "about:blank",
+      title: status === 401 ? "Unauthorized" : "Not found",
+      status,
+      detail: status === 401 ? "authentication required" : "course not found",
+    },
+    status,
+  );
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });

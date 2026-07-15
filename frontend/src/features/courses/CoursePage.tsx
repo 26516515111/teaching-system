@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useOutletContext, useParams } from "react-router-dom";
 
 import { getCourse } from "../../api/courses";
+import { ApiProblem } from "../../api/client";
 import type { AppOutletContext } from "../../app/AppShell";
 import { Problem } from "../auth/LoginPage";
 import { DocumentPanel } from "./DocumentPanel";
@@ -16,6 +17,15 @@ export function CoursePage() {
   });
 
   if (course.isPending) return <p role="status">正在载入课程…</p>;
+  if (course.error instanceof ApiProblem && course.error.status === 404) {
+    return (
+      <section>
+        <h1>课程不存在</h1>
+        <p>该课程可能已被删除，或链接不正确。</p>
+        <Link to="/courses">返回课程列表</Link>
+      </section>
+    );
+  }
   if (course.error) return <Problem error={course.error} />;
   if (!course.data) return <p>课程不存在。</p>;
 

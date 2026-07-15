@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CSSProperties } from "react";
+import { type CSSProperties, useEffect } from "react";
 import { Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
 
 import { getSession, logout, type User } from "../api/auth";
@@ -41,6 +41,7 @@ export function AppShell({ user }: { user: User }) {
 
   return (
     <div style={styles.shell}>
+      <SessionExpiryWatcher />
       <aside style={styles.navigation} aria-label="主导航">
         <strong style={styles.brand}>教学工作台</strong>
         <nav style={styles.navLinks}>
@@ -74,6 +75,29 @@ export function AppShell({ user }: { user: User }) {
       </aside>
     </div>
   );
+}
+
+function SessionExpiryWatcher() {
+  const client = useQueryClient();
+  const navigate = useNavigate();
+
+  useEffect(
+    () =>
+      client.getQueryCache().subscribe((event) => {
+        if (
+          event.type === "updated" &&
+          event.query.queryKey[0] !== "session" &&
+          event.query.state.error instanceof ApiProblem &&
+          event.query.state.error.status === 401
+        ) {
+          client.removeQueries({ queryKey: ["session"] });
+          void navigate("/login", { replace: true });
+        }
+      }),
+    [client, navigate],
+  );
+
+  return null;
 }
 
 const border = "1px solid #dbe2ea";

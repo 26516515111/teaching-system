@@ -14,12 +14,14 @@ import { Problem } from "../auth/LoginPage";
 export function CourseListPage() {
   const { user } = useOutletContext<AppOutletContext>();
   const client = useQueryClient();
-  const [dialog, setDialog] = useState<"create" | "join" | null>(null);
+  const [dialog, setDialog] = useState<"create" | "join" | "invite" | null>(
+    null,
+  );
   const courses = useQuery({ queryKey: ["courses"], queryFn: listCourses });
   const createMutation = useMutation({
     mutationFn: createCourse,
     onSuccess: async () => {
-      setDialog(null);
+      setDialog("invite");
       await client.invalidateQueries({ queryKey: ["courses"] });
     },
   });
@@ -54,7 +56,13 @@ export function CourseListPage() {
           <p style={{ marginTop: 0, color: "#5c667a" }}>管理课程与共享资料。</p>
         </div>
         {user.role === "teacher" ? (
-          <button type="button" onClick={() => setDialog("create")}>
+          <button
+            type="button"
+            onClick={() => {
+              createMutation.reset();
+              setDialog("create");
+            }}
+          >
             创建课程
           </button>
         ) : (
@@ -116,6 +124,25 @@ export function CourseListPage() {
               确认加入
             </button>
           </form>
+        </dialog>
+      )}
+
+      {dialog === "invite" && createMutation.data && (
+        <dialog open aria-labelledby="course-invite-title">
+          <h2 id="course-invite-title">保存课程邀请码</h2>
+          <p>邀请码只在创建成功后返回，请现在交给需要加入课程的学生。</p>
+          <p>
+            <strong>{createMutation.data.invite_code}</strong>
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              createMutation.reset();
+              setDialog(null);
+            }}
+          >
+            已保存
+          </button>
         </dialog>
       )}
     </section>

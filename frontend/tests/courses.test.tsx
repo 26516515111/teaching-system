@@ -1,6 +1,6 @@
 import { cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Course, CourseDocument } from "../src/api/courses";
 import { renderApp, studentUser, teacherUser } from "./helpers";
@@ -71,6 +71,26 @@ describe("course workspace", () => {
         }),
       ),
     );
+    expect(await screen.findByText("invite-code-123456")).toBeVisible();
+  });
+
+  it("joins a course with the invite code entered by a student", async () => {
+    const user = userEvent.setup();
+    const { fetchMock } = renderApp({ user: studentUser(), courses: [] });
+
+    await user.click(await screen.findByRole("button", { name: "加入课程" }));
+    await user.type(screen.getByLabelText("邀请码"), "invite-code-123456");
+    await user.click(screen.getByRole("button", { name: "确认加入" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/courses/join",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ invite_code: "invite-code-123456" }),
+        }),
+      ),
+    );
   });
 
   it("shows document controls only to teachers", async () => {
@@ -132,5 +152,60 @@ describe("course workspace", () => {
       expect(call?.[1]?.body).toBeInstanceOf(FormData);
       expect(new Headers(call?.[1]?.headers).has("Content-Type")).toBe(false);
     });
+  });
+
+  it("deletes a document with CSRF protection", async () => {
+    vi.spyOn(Document.prototype, "cookie", "get").mockReturnValue(
+      "csrf_token=csrf-123",
+    );
+    const user = userEvent.setup();
+    const { fetchMock } = renderApp({
+      user: teacherUser(),
+      courses: [course],
+      course,
+      documents: [document],
+      initialEntries: [`/courses/${course.id}`],
+    });
+
+    await user.click(
+      await screen.findByRole("button", { name: "删除 第一章.md" }),
+    );
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/courses/${course.id}/documents/${document.id}`,
+        expect.objectContaining({
+          method: "DELETE",
+          headers: expect.objectContaining({}),
+        }),
+      ),
+    );
+    const deleteCall = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        url === `/api/courses/${course.id}/documents/${document.id}` &&
+        init?.method === "DELETE",
+    );
+    expect(new Headers(deleteCall?.[1]?.headers).get("X-CSRF-Token")).toBe(
+      "csrf-123",
+    );
+  });
+
+  it("shows a clear not-found page when a course does not exist", async () => {
+    renderApp({
+      user: teacherUser(),
+      course,
+      courseStatus: 404,
+      initialEntries: [`/courses/${course.id}`],
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "课程不存在" }),
+    ).toBeVisible();
+  });
+
+  it("returns to login when a business query reports an expired session", async () => {
+    renderApp({ user: teacherUser(), coursesStatus: 401 });
+
+    expect(await screen.findByRole("heading", { name: "登录" })).toBeVisible();
   });
 });
