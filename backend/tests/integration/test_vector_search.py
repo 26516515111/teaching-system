@@ -20,7 +20,7 @@ def _vector(first: float, second: float) -> list[float]:
 
 
 @pytest.mark.asyncio
-async def test_vector_distance_orders_nearest_chunks_and_round_trips_locations(
+async def test_vector_distance_orders_nearest_chunks_and_round_trips_source_metadata(
     db_session: AsyncSession,
 ) -> None:
     user = User(
@@ -102,3 +102,4 @@ async def test_vector_distance_orders_nearest_chunks_and_round_trips_locations(
         "start": {"line": 1},
         "end": {"line": 1},
     }
+    assert chunks[0].chunk_metadata == {"kind": "line"}

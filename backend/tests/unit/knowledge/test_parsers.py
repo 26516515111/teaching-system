@@ -1,30 +1,51 @@
 """Behavioral tests for supported document parsers."""
 
+from collections.abc import Callable
+from pathlib import Path
+
 import pytest
 
 from teaching_learning.knowledge.parsers import (
+    DOCX_MIME,
+    MARKDOWN_MIME,
+    PDF_MIME,
+    PPTX_MIME,
+    TEXT_MIME,
     DocumentParseError,
     parse_document,
 )
-from teaching_learning.knowledge.service import DOCX_MIME, PDF_MIME, PPTX_MIME
+
+
+def test_fixture_path_loader_is_deterministic(
+    fixture_path: Callable[[str], Path],
+) -> None:
+    names = ["sample.pdf", "sample.docx", "sample.pptx", "sample.txt", "sample.md"]
+
+    first = {name: fixture_path(name).read_bytes() for name in names}
+    second = {name: fixture_path(name).read_bytes() for name in reversed(names)}
+
+    assert second == first
 
 
 @pytest.mark.parametrize(
     ("fixture_name", "mime_type", "expected_text", "location_key"),
     [
-        ("sample_pdf_bytes", PDF_MIME, "Vector spaces", "page"),
-        ("sample_docx_bytes", DOCX_MIME, "Matrices encode", "paragraph"),
-        ("sample_pptx_bytes", PPTX_MIME, "Eigenvectors retain", "slide"),
+        ("sample.pdf", PDF_MIME, "Vector spaces", "page"),
+        ("sample.docx", DOCX_MIME, "Matrices encode", "paragraph"),
+        ("sample.pptx", PPTX_MIME, "Eigenvectors retain", "slide"),
+        ("sample.txt", TEXT_MIME, "Third line", "line"),
+        ("sample.md", MARKDOWN_MIME, "basis spans", "line"),
     ],
 )
-def test_binary_parsers_return_located_text_blocks(
-    request: pytest.FixtureRequest,
+def test_supported_parsers_return_located_text_blocks(
+    fixture_path: Callable[[str], Path],
     fixture_name: str,
     mime_type: str,
     expected_text: str,
     location_key: str,
 ) -> None:
-    blocks = parse_document(request.getfixturevalue(fixture_name), mime_type)
+    path = fixture_path(fixture_name)
+    blocks = parse_document(path.read_bytes(), mime_type)
 
     matching = [block for block in blocks if expected_text in block.text]
     assert matching

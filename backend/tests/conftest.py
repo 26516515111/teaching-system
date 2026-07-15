@@ -1,8 +1,9 @@
 """Pytest configuration and database isolation for backend tests."""
 
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -75,6 +76,37 @@ def sample_pptx_bytes() -> bytes:
     output = BytesIO()
     presentation.save(output)
     return output.getvalue()
+
+
+@pytest.fixture
+def fixture_path(
+    tmp_path: Path,
+    sample_pdf_bytes: bytes,
+    sample_docx_bytes: bytes,
+    sample_pptx_bytes: bytes,
+) -> Callable[[str], Path]:
+    """Materialize deterministic parser samples through one path loader."""
+
+    samples = {
+        "sample.pdf": sample_pdf_bytes,
+        "sample.docx": sample_docx_bytes,
+        "sample.pptx": sample_pptx_bytes,
+        "sample.txt": b"First line\n\nThird line\n",
+        "sample.md": (
+            b"# Algebra\n\nVector spaces.\n\n## Bases\nA basis spans a space.\n"
+        ),
+    }
+
+    def load(name: str) -> Path:
+        try:
+            data = samples[name]
+        except KeyError as error:
+            raise ValueError(f"unknown parser fixture: {name}") from error
+        path = tmp_path / name
+        path.write_bytes(data)
+        return path
+
+    return load
 
 
 @pytest_asyncio.fixture
