@@ -22,3 +22,12 @@ class CourseDto:
 
     id: UUID
     invite_code: str
+
+
+@dataclass(frozen=True)
+class TaskDto:
+    """Minimal assigned-task boundary used by assessment API tests."""
+
+    id: UUID
+    version_id: UUID | None
+    status: str

@@ -1,12 +1,18 @@
 """Backend test factories."""
 
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from fastapi.testclient import TestClient
 from httpx import Response
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from teaching_learning.assessments.models import Exercise, ExerciseType, Task
 from teaching_learning.workflows.schemas import CourseChunk, Gap, UserSnapshot
-from tests.support import CourseDto
+from tests.support import CourseDto, TaskDto
+
+ASSESSMENT_NAMESPACE = UUID("f92c7dee-334e-40b5-952f-c1527935c989")
+OBJECTIVE_EXERCISE_ID = uuid5(ASSESSMENT_NAMESPACE, "objective")
+SUBJECTIVE_EXERCISE_ID = uuid5(ASSESSMENT_NAMESPACE, "subjective")
 
 
 def register_and_login(
@@ -65,6 +71,77 @@ def create_course(
     assert response.status_code == 201, response.text
     payload = response.json()
     return CourseDto(id=UUID(payload["id"]), invite_code=payload["invite_code"])
+
+
+async def create_student_task(
+    session: AsyncSession,
+    *,
+    student_id: UUID,
+    status: str = "waiting_answer",
+    include_subjective: bool = False,
+) -> TaskDto:
+    """Persist a minimal assigned task and its complete exercise set."""
+
+    version_id = uuid4()
+    task = Task(student_id=student_id, version_id=version_id, status=status)
+    session.add(task)
+    await session.flush()
+    session.add(
+        Exercise(
+            id=OBJECTIVE_EXERCISE_ID,
+            task_id=task.id,
+            version_id=version_id,
+            exercise_type=ExerciseType.OBJECTIVE,
+            prompt="Which option is correct?",
+            options=["A", "B", "C"],
+            standard_answer="B",
+            rubric=None,
+            knowledge_point="vectors",
+            max_score=5,
+        )
+    )
+    if include_subjective:
+        session.add(
+            Exercise(
+                id=SUBJECTIVE_EXERCISE_ID,
+                task_id=task.id,
+                version_id=version_id,
+                exercise_type=ExerciseType.SUBJECTIVE,
+                prompt="Explain the conclusion.",
+                options=None,
+                standard_answer=None,
+                rubric={
+                    "criteria": [
+                        {"criterion": "reasoning", "max_score": "3"},
+                        {"criterion": "conclusion", "max_score": "2"},
+                    ]
+                },
+                knowledge_point="proof",
+                max_score=5,
+            )
+        )
+    await session.commit()
+    return TaskDto(id=task.id, version_id=version_id, status=status)
+
+
+def answer_payload(
+    *,
+    objective_answer: str = "B",
+    include_subjective: bool = False,
+) -> dict[str, object]:
+    """Build an ordered, client-score-free complete attempt payload."""
+
+    answers: list[dict[str, str]] = [
+        {"exercise_id": str(OBJECTIVE_EXERCISE_ID), "answer": objective_answer}
+    ]
+    if include_subjective:
+        answers.append(
+            {
+                "exercise_id": str(SUBJECTIVE_EXERCISE_ID),
+                "answer": "Force determines acceleration, so a=2.",
+            }
+        )
+    return {"answers": answers}
 
 
 def valid_understanding_state() -> dict[str, object]:
