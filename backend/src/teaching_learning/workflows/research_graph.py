@@ -33,20 +33,34 @@ _RESULTS = TypeAdapter(list[SearchResult])
 
 class ResearchState(TypedDict, total=False):
     gaps: list[Gap]
+    learning_goal: str
+    current_information_required: bool
     search_questions: list[SearchQuestion]
     web_sources: list[WebSource]
     search_attempts: int
     research_status: ResearchStatus
 
 
-def _questions(gaps: list[Gap], limit: int) -> list[SearchQuestion]:
-    return [
+def _questions(state: ResearchState, limit: int) -> list[SearchQuestion]:
+    gaps = state.get("gaps", [])
+    questions = [
         SearchQuestion(
             query=f"{gap.knowledge_point}: {gap.reason}",
             knowledge_point=gap.knowledge_point,
         )
         for gap in gaps[:limit]
     ]
+    if state.get("current_information_required", False):
+        goal = " ".join(state.get("learning_goal", "").split())[:400]
+        current_question = SearchQuestion(
+            query=f"Current information: {goal or 'learning goal'}",
+            knowledge_point="current_information",
+        )
+        if len(questions) < limit:
+            questions.append(current_question)
+        elif questions:
+            questions[-1] = current_question
+    return questions
 
 
 def build_research_graph(  # type: ignore[no-untyped-def]
@@ -57,11 +71,11 @@ def build_research_graph(  # type: ignore[no-untyped-def]
 ):
     """Build bounded research with one whole-round retry on empty results."""
 
-    if max_questions <= 0 or max_questions > 5 or max_results <= 0:
+    if max_questions <= 0 or max_questions > 5 or max_results <= 0 or max_results > 3:
         raise ValueError("invalid_research_limits")
 
     async def research(state: ResearchState) -> ResearchState:
-        questions = _questions(state.get("gaps", []), max_questions)
+        questions = _questions(state, max_questions)
         if not questions:
             return {
                 "search_questions": [],

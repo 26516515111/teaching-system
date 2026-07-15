@@ -1,10 +1,17 @@
+import json
 from datetime import UTC, datetime
 
 import pytest
 
 from teaching_learning.providers.search import SearchResult
 from teaching_learning.workflows.research_graph import build_research_graph
-from teaching_learning.workflows.schemas import Gap, ResearchStatus
+from teaching_learning.workflows.schemas import (
+    CourseChunk,
+    Gap,
+    ResearchStatus,
+    UserSnapshot,
+)
+from teaching_learning.workflows.understanding_graph import build_understanding_graph
 
 
 def result(url: str, *, title: str = "Source") -> SearchResult:
@@ -27,6 +34,22 @@ class FakeSearch:
         if isinstance(response, Exception):
             raise response
         return response
+
+
+class FakeChat:
+    async def ainvoke(self, messages):
+        return json.dumps(
+            {
+                "outline": {
+                    "title": "Current topic",
+                    "learning_objectives": ["Use current evidence"],
+                    "knowledge_points": [
+                        {"name": "Topic", "description": "Core concept"}
+                    ],
+                },
+                "gaps": [],
+            }
+        )
 
 
 def gaps(count: int = 1) -> list[Gap]:
@@ -110,6 +133,45 @@ async def test_no_gaps_requires_no_provider_call() -> None:
     assert state["search_attempts"] == 0
 
 
+@pytest.mark.asyncio
+async def test_current_information_routes_from_s3_to_a_bounded_s5_query() -> None:
+    understanding = await build_understanding_graph(FakeChat()).ainvoke(
+        {
+            "learning_goal": "Compare current renewable energy adoption",
+            "user_snapshot": UserSnapshot(
+                grade="Grade 10", learning_level="foundation"
+            ),
+            "course_chunks": [CourseChunk(text="Energy basics")],
+            "current_information_required": True,
+        }
+    )
+    search = FakeSearch([[result("https://example.test/current")]])
+    researched = await build_research_graph(search).ainvoke(understanding)
+    assert search.calls == [
+        ("Current information: Compare current renewable energy adoption", 3)
+    ]
+    assert len(researched["search_questions"]) == 1
+    assert researched["web_sources"][0].knowledge_point == "current_information"
+    assert researched["research_status"] == ResearchStatus.AVAILABLE
+
+
+@pytest.mark.asyncio
+async def test_current_information_empty_results_retry_twice() -> None:
+    search = FakeSearch([[], []])
+    state = await build_research_graph(search).ainvoke(
+        {
+            "gaps": [],
+            "learning_goal": "Recent developments",
+            "current_information_required": True,
+        }
+    )
+    assert len(search.calls) == 2
+    assert state["search_attempts"] == 2
+    assert state["research_status"] == ResearchStatus.UNAVAILABLE
+
+
 def test_invalid_research_limits_are_rejected() -> None:
     with pytest.raises(ValueError, match="invalid_research_limits"):
         build_research_graph(FakeSearch([]), max_questions=0)
+    with pytest.raises(ValueError, match="invalid_research_limits"):
+        build_research_graph(FakeSearch([]), max_results=4)
