@@ -28,12 +28,15 @@ from teaching_learning.knowledge.parsers import (
     DocumentParseError,
     Parser,
     TextBlock,
+    is_permanent_parse_error,
     parse_document,
 )
 from teaching_learning.knowledge.pdf_preflight import (
     PDF_MAX_CONTENT_STREAM_RATIO,
     PDF_MAX_DECODED_CONTENT_BYTES,
     PDF_MAX_ENCODED_CONTENT_BYTES,
+    PDF_MAX_TEXT_GRAPH_DEPTH,
+    PDF_MAX_TEXT_GRAPH_OBJECTS,
 )
 from teaching_learning.providers.embeddings import (
     EmbeddingBatchError,
@@ -80,6 +83,8 @@ class IngestionDependencies:
     max_pdf_encoded_stream_bytes: int = PDF_MAX_ENCODED_CONTENT_BYTES
     max_pdf_decoded_stream_bytes: int = PDF_MAX_DECODED_CONTENT_BYTES
     max_pdf_stream_ratio: int = PDF_MAX_CONTENT_STREAM_RATIO
+    max_pdf_graph_depth: int = PDF_MAX_TEXT_GRAPH_DEPTH
+    max_pdf_graph_objects: int = PDF_MAX_TEXT_GRAPH_OBJECTS
     parser_version: str = "structured-v1"
     chunker_version: str = "character-v1"
 
@@ -96,6 +101,8 @@ class IngestionDependencies:
                 self.max_pdf_encoded_stream_bytes,
                 self.max_pdf_decoded_stream_bytes,
                 self.max_pdf_stream_ratio,
+                self.max_pdf_graph_depth,
+                self.max_pdf_graph_objects,
             )
             <= 0
         ):
@@ -121,6 +128,8 @@ def _pipeline_fingerprint(
         "max_pdf_encoded_stream_bytes": dependencies.max_pdf_encoded_stream_bytes,
         "max_pdf_decoded_stream_bytes": dependencies.max_pdf_decoded_stream_bytes,
         "max_pdf_stream_ratio": dependencies.max_pdf_stream_ratio,
+        "max_pdf_graph_depth": dependencies.max_pdf_graph_depth,
+        "max_pdf_graph_objects": dependencies.max_pdf_graph_objects,
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
@@ -221,6 +230,8 @@ async def parse_node(
                     dependencies.max_pdf_decoded_stream_bytes
                 ),
                 max_pdf_stream_ratio=dependencies.max_pdf_stream_ratio,
+                max_pdf_graph_depth=dependencies.max_pdf_graph_depth,
+                max_pdf_graph_objects=dependencies.max_pdf_graph_objects,
             )
             if not blocks:
                 raise DocumentParseError("document_has_no_extractable_text")
@@ -231,7 +242,7 @@ async def parse_node(
             }
         except DocumentParseError as error:
             last_error = str(error) or "document_parse_failed"
-            if last_error.endswith("_limit_exceeded"):
+            if is_permanent_parse_error(last_error):
                 return {
                     "parse_attempts": attempt,
                     "error_summary": f"parse_failed:{last_error}",

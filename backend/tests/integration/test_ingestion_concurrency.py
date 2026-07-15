@@ -37,6 +37,8 @@ class StaticParser:
         max_pdf_encoded_stream_bytes: int,
         max_pdf_decoded_stream_bytes: int,
         max_pdf_stream_ratio: int,
+        max_pdf_graph_depth: int,
+        max_pdf_graph_objects: int,
     ) -> list[TextBlock]:
         del (
             data,
@@ -47,6 +49,8 @@ class StaticParser:
             max_pdf_encoded_stream_bytes,
             max_pdf_decoded_stream_bytes,
             max_pdf_stream_ratio,
+            max_pdf_graph_depth,
+            max_pdf_graph_objects,
         )
         return [TextBlock("race safe content", {"line": 1}, {"kind": "line"})]
 

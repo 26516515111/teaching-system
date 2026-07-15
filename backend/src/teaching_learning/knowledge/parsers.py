@@ -23,13 +23,24 @@ from teaching_learning.knowledge.pdf_preflight import (
     PDF_MAX_CONTENT_STREAM_RATIO,
     PDF_MAX_DECODED_CONTENT_BYTES,
     PDF_MAX_ENCODED_CONTENT_BYTES,
+    PDF_MAX_TEXT_GRAPH_DEPTH,
+    PDF_MAX_TEXT_GRAPH_OBJECTS,
     PdfContentBudgetError,
-    preflight_pdf_page_contents,
+    PdfTextExtractionPreflight,
 )
 
 DEFAULT_MAX_EXTRACTED_CHARACTERS = 2_000_000
 DEFAULT_MAX_PAGES = 2_000
 DEFAULT_MAX_BLOCKS = 20_000
+PERMANENT_PARSE_ERRORS = frozenset(
+    {
+        "unsupported_document_type",
+        "document_has_no_extractable_text",
+        "invalid_document_limits",
+        "document_pdf_content_filter_unsupported",
+        "document_pdf_object_graph_limit_exceeded",
+    }
+)
 
 Location = dict[str, int | str]
 Metadata = dict[str, object]
@@ -37,6 +48,10 @@ Metadata = dict[str, object]
 
 class DocumentParseError(ValueError):
     """A stable, user-safe document parsing failure."""
+
+
+def is_permanent_parse_error(code: str) -> bool:
+    return code in PERMANENT_PARSE_ERRORS or code.endswith("_limit_exceeded")
 
 
 @dataclass(frozen=True)
@@ -60,6 +75,8 @@ class Parser(Protocol):
         max_pdf_encoded_stream_bytes: int,
         max_pdf_decoded_stream_bytes: int,
         max_pdf_stream_ratio: int,
+        max_pdf_graph_depth: int,
+        max_pdf_graph_objects: int,
     ) -> list[TextBlock]: ...
 
 
@@ -89,6 +106,8 @@ def parse_document(
     max_pdf_encoded_stream_bytes: int = PDF_MAX_ENCODED_CONTENT_BYTES,
     max_pdf_decoded_stream_bytes: int = PDF_MAX_DECODED_CONTENT_BYTES,
     max_pdf_stream_ratio: int = PDF_MAX_CONTENT_STREAM_RATIO,
+    max_pdf_graph_depth: int = PDF_MAX_TEXT_GRAPH_DEPTH,
+    max_pdf_graph_objects: int = PDF_MAX_TEXT_GRAPH_OBJECTS,
 ) -> list[TextBlock]:
     """Parse one supported binary payload into non-empty located blocks."""
 
@@ -112,6 +131,8 @@ def parse_document(
             max_pdf_encoded_stream_bytes,
             max_pdf_decoded_stream_bytes,
             max_pdf_stream_ratio,
+            max_pdf_graph_depth,
+            max_pdf_graph_objects,
         )
         < 0
     ):
@@ -127,6 +148,8 @@ def parse_document(
                 max_pdf_encoded_stream_bytes,
                 max_pdf_decoded_stream_bytes,
                 max_pdf_stream_ratio,
+                max_pdf_graph_depth,
+                max_pdf_graph_objects,
             )
         else:
             assert parser is not None
@@ -151,23 +174,21 @@ def _parse_pdf(
     max_encoded_stream_bytes: int,
     max_decoded_stream_bytes: int,
     max_stream_ratio: int,
+    max_graph_depth: int,
+    max_graph_objects: int,
 ) -> list[TextBlock]:
     reader = PdfReader(BytesIO(data))
     if len(reader.pages) > max_pages:
         raise DocumentParseError("document_page_limit_exceeded")
-    total_encoded = 0
-    total_decoded = 0
+    preflight = PdfTextExtractionPreflight(
+        max_encoded_bytes=max_encoded_stream_bytes,
+        max_decoded_bytes=max_decoded_stream_bytes,
+        max_compression_ratio=max_stream_ratio,
+        max_depth=max_graph_depth,
+        max_objects=max_graph_objects,
+    )
     for page in reader.pages:
-        encoded, decoded = preflight_pdf_page_contents(
-            page,
-            max_encoded_bytes=max_encoded_stream_bytes - total_encoded,
-            max_decoded_bytes=max_decoded_stream_bytes - total_decoded,
-            max_compression_ratio=max_stream_ratio,
-        )
-        total_encoded += encoded
-        total_decoded += decoded
-        if total_decoded > max(total_encoded * max_stream_ratio, 1):
-            raise DocumentParseError("document_pdf_content_stream_limit_exceeded")
+        preflight.preflight_page(page)
     blocks: list[TextBlock] = []
     for page_number, page in enumerate(reader.pages, start=1):
         text = (page.extract_text() or "").strip()

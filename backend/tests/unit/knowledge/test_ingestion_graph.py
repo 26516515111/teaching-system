@@ -61,6 +61,8 @@ class SequencedParser:
         max_pdf_encoded_stream_bytes: int,
         max_pdf_decoded_stream_bytes: int,
         max_pdf_stream_ratio: int,
+        max_pdf_graph_depth: int,
+        max_pdf_graph_objects: int,
     ) -> list[TextBlock]:
         del (
             data,
@@ -71,6 +73,8 @@ class SequencedParser:
             max_pdf_encoded_stream_bytes,
             max_pdf_decoded_stream_bytes,
             max_pdf_stream_ratio,
+            max_pdf_graph_depth,
+            max_pdf_graph_objects,
         )
         outcome = self.outcomes[min(self.calls, len(self.outcomes) - 1)]
         self.calls += 1
@@ -228,6 +232,33 @@ async def test_parser_budget_failure_is_stable_and_not_retried(
     assert parser.calls == 1
     assert result["status"] == DocumentState.FAILED
     assert result["error_summary"] == ("parse_failed:document_character_limit_exceeded")
+
+
+@pytest.mark.asyncio
+async def test_unsupported_pdf_filter_is_permanent_and_not_retried(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    storage = LocalObjectStorage(tmp_path)
+    document = await _seed_document(db_session, storage)
+    parser = SequencedParser(
+        [DocumentParseError("document_pdf_content_filter_unsupported")]
+    )
+    dependencies = IngestionDependencies(
+        session=db_session,
+        storage=storage,
+        parser=parser,
+        embedding_provider=FakeEmbeddingProvider(),
+    )
+
+    result = await build_ingestion_graph(dependencies).ainvoke(
+        {"document_id": document.id}
+    )
+
+    assert parser.calls == 1
+    assert result["status"] == DocumentState.FAILED
+    assert result["error_summary"] == (
+        "parse_failed:document_pdf_content_filter_unsupported"
+    )
 
 
 @pytest.mark.asyncio

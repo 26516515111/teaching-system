@@ -9,7 +9,12 @@ from pathlib import Path
 import pytest
 from pypdf import PdfReader, PdfWriter
 from pypdf._page import PageObject
-from pypdf.generic import ArrayObject, EncodedStreamObject, NameObject
+from pypdf.generic import (
+    ArrayObject,
+    DictionaryObject,
+    EncodedStreamObject,
+    NameObject,
+)
 
 from teaching_learning.knowledge.document_formats import SUPPORTED_DOCUMENT_TYPES
 from teaching_learning.knowledge.parsers import (
@@ -227,3 +232,201 @@ def test_pdf_preflight_handles_multiple_indirect_filter_chains_without_length() 
 
     assert encoded > 0
     assert decoded == len(first_plain) + len(second_plain)
+
+
+@pytest.mark.parametrize("resource_kind", ["form", "to_unicode"])
+def test_pdf_resource_stream_bombs_are_rejected_before_any_decode(
+    resource_kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    page_stream = EncodedStreamObject()
+    page_stream._data = (  # noqa: SLF001
+        b"/Fm0 Do" if resource_kind == "form" else b"BT /F1 12 Tf (A) Tj ET"
+    )
+    page[NameObject("/Contents")] = writer._add_object(page_stream)  # noqa: SLF001
+    resources = DictionaryObject()
+    bomb = EncodedStreamObject()
+    bomb._data = zlib.compress(b"beginbfchar\n" + b" " * 100_000)  # noqa: SLF001
+    bomb[NameObject("/Filter")] = NameObject("/FlateDecode")
+    if resource_kind == "form":
+        bomb[NameObject("/Type")] = NameObject("/XObject")
+        bomb[NameObject("/Subtype")] = NameObject("/Form")
+        bomb[NameObject("/Resources")] = DictionaryObject()
+        resources[NameObject("/XObject")] = DictionaryObject(
+            {NameObject("/Fm0"): writer._add_object(bomb)}  # noqa: SLF001
+        )
+    else:
+        font = DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+                NameObject("/ToUnicode"): writer._add_object(bomb),  # noqa: SLF001
+            }
+        )
+        resources[NameObject("/Font")] = DictionaryObject(
+            {NameObject("/F1"): writer._add_object(font)}  # noqa: SLF001
+        )
+    page[NameObject("/Resources")] = resources
+    output = BytesIO()
+    writer.write(output)
+    calls = {"extract": 0, "get_data": 0}
+
+    def forbidden_extract(self: PageObject, *args: object, **kwargs: object) -> str:
+        del self, args, kwargs
+        calls["extract"] += 1
+        raise AssertionError("extract_text ran before resource preflight")
+
+    def forbidden_get_data(self: EncodedStreamObject) -> bytes:
+        del self
+        calls["get_data"] += 1
+        raise AssertionError("get_data ran before resource preflight")
+
+    monkeypatch.setattr(PageObject, "extract_text", forbidden_extract)
+    monkeypatch.setattr(EncodedStreamObject, "get_data", forbidden_get_data)
+
+    with pytest.raises(
+        DocumentParseError, match="^document_pdf_content_stream_limit_exceeded$"
+    ):
+        parse_document(
+            output.getvalue(),
+            PDF_MIME,
+            max_pdf_encoded_stream_bytes=10_000,
+            max_pdf_decoded_stream_bytes=1_024,
+            max_pdf_stream_ratio=20,
+        )
+
+    assert calls == {"extract": 0, "get_data": 0}
+
+
+def test_pdf_resource_cycle_fails_with_stable_graph_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    page_stream = EncodedStreamObject()
+    page_stream._data = b"/Fm0 Do"  # noqa: SLF001
+    page[NameObject("/Contents")] = writer._add_object(page_stream)  # noqa: SLF001
+    form = EncodedStreamObject()
+    form._data = b"/Self Do"  # noqa: SLF001
+    form[NameObject("/Type")] = NameObject("/XObject")
+    form[NameObject("/Subtype")] = NameObject("/Form")
+    form_reference = writer._add_object(form)  # noqa: SLF001
+    form[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/XObject"): DictionaryObject(
+                {NameObject("/Self"): form_reference}
+            )
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/XObject"): DictionaryObject({NameObject("/Fm0"): form_reference})}
+    )
+    output = BytesIO()
+    writer.write(output)
+
+    def forbidden_extract(self: PageObject, *args: object, **kwargs: object) -> str:
+        del self, args, kwargs
+        raise AssertionError("extract_text ran before cycle detection")
+
+    monkeypatch.setattr(PageObject, "extract_text", forbidden_extract)
+
+    with pytest.raises(
+        DocumentParseError, match="^document_pdf_object_graph_limit_exceeded$"
+    ):
+        parse_document(output.getvalue(), PDF_MIME)
+
+
+def test_pdf_preflight_visits_nested_shared_forms_once() -> None:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    inner_data = b"BT ET"
+    inner = EncodedStreamObject()
+    inner._data = inner_data  # noqa: SLF001
+    inner[NameObject("/Subtype")] = NameObject("/Form")
+    inner[NameObject("/Resources")] = DictionaryObject()
+    inner_reference = writer._add_object(inner)  # noqa: SLF001
+    outer_references = []
+    outer_data = b"/Inner Do"
+    for _ in range(2):
+        outer = EncodedStreamObject()
+        outer._data = outer_data  # noqa: SLF001
+        outer[NameObject("/Subtype")] = NameObject("/Form")
+        outer[NameObject("/Resources")] = DictionaryObject(
+            {
+                NameObject("/XObject"): DictionaryObject(
+                    {NameObject("/Inner"): inner_reference}
+                )
+            }
+        )
+        outer_references.append(writer._add_object(outer))  # noqa: SLF001
+    page_data = b"/Outer1 Do /Outer2 Do"
+    contents = EncodedStreamObject()
+    contents._data = page_data  # noqa: SLF001
+    page[NameObject("/Contents")] = writer._add_object(contents)  # noqa: SLF001
+    page[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/XObject"): DictionaryObject(
+                {
+                    NameObject("/Outer1"): outer_references[0],
+                    NameObject("/Outer2"): outer_references[1],
+                }
+            )
+        }
+    )
+    output = BytesIO()
+    writer.write(output)
+    parsed_page = PdfReader(BytesIO(output.getvalue())).pages[0]
+
+    _, decoded = preflight_pdf_page_contents(
+        parsed_page,
+        max_encoded_bytes=10_000,
+        max_decoded_bytes=10_000,
+        max_compression_ratio=100,
+    )
+
+    assert decoded == len(page_data) + (2 * len(outer_data)) + len(inner_data)
+
+
+def test_pdf_preflight_does_not_decode_image_xobjects() -> None:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    contents = EncodedStreamObject()
+    contents._data = b"q Q"  # noqa: SLF001
+    page[NameObject("/Contents")] = writer._add_object(contents)  # noqa: SLF001
+    image = EncodedStreamObject()
+    image._data = zlib.compress(b"\x00" * 100_000)  # noqa: SLF001
+    image[NameObject("/Type")] = NameObject("/XObject")
+    image[NameObject("/Subtype")] = NameObject("/Image")
+    image[NameObject("/Filter")] = NameObject("/FlateDecode")
+    page[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/XObject"): DictionaryObject(
+                {NameObject("/Im0"): writer._add_object(image)}  # noqa: SLF001
+            )
+        }
+    )
+    output = BytesIO()
+    writer.write(output)
+
+    encoded, decoded = preflight_pdf_page_contents(
+        PdfReader(BytesIO(output.getvalue())).pages[0],
+        max_encoded_bytes=100,
+        max_decoded_bytes=100,
+        max_compression_ratio=100,
+    )
+
+    assert encoded == len(b"q Q")
+    assert decoded == len(b"q Q")
+
+
+def test_pdf_object_count_budget_is_enforced(sample_pdf_bytes: bytes) -> None:
+    with pytest.raises(
+        DocumentParseError, match="^document_pdf_object_graph_limit_exceeded$"
+    ):
+        parse_document(
+            sample_pdf_bytes,
+            PDF_MIME,
+            max_pdf_graph_objects=1,
+        )
