@@ -2,8 +2,18 @@
 
 import os
 from collections.abc import AsyncIterator
+from io import BytesIO
 
+import pytest
 import pytest_asyncio
+from docx import Document as WordDocument
+from pptx import Presentation
+from pypdf import PdfWriter
+from pypdf.generic import (
+    DecodedStreamObject,
+    DictionaryObject,
+    NameObject,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 os.environ.setdefault("APP_SECRET_KEY", "test-secret-not-for-production")
@@ -15,6 +25,56 @@ os.environ.setdefault(
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 
 from teaching_learning.db import get_engine  # noqa: E402
+
+
+@pytest.fixture
+def sample_pdf_bytes() -> bytes:
+    """Return a minimal PDF containing extractable text without external tools."""
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    font_reference = writer._add_object(font)  # noqa: SLF001
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_reference})}
+    )
+    content = DecodedStreamObject()
+    content.set_data(b"BT /F1 12 Tf 72 720 Td (Vector spaces are useful.) Tj ET")
+    page[NameObject("/Contents")] = writer._add_object(content)  # noqa: SLF001
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+@pytest.fixture
+def sample_docx_bytes() -> bytes:
+    """Return an in-memory DOCX with two traceable paragraphs."""
+
+    document = WordDocument()
+    document.add_heading("Linear Algebra", level=1)
+    document.add_paragraph("Matrices encode linear transformations.")
+    output = BytesIO()
+    document.save(output)
+    return output.getvalue()
+
+
+@pytest.fixture
+def sample_pptx_bytes() -> bytes:
+    """Return an in-memory PPTX with one text slide."""
+
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[1])
+    slide.shapes.title.text = "Eigenvalues"
+    slide.placeholders[1].text = "Eigenvectors retain their direction."
+    output = BytesIO()
+    presentation.save(output)
+    return output.getvalue()
 
 
 @pytest_asyncio.fixture
