@@ -50,8 +50,16 @@ class SequencedParser:
         self.outcomes = list(outcomes)
         self.calls = 0
 
-    def __call__(self, data: bytes, mime_type: str) -> list[TextBlock]:
-        del data, mime_type
+    def __call__(
+        self,
+        data: bytes,
+        mime_type: str,
+        *,
+        max_extracted_characters: int,
+        max_pages: int,
+        max_blocks: int,
+    ) -> list[TextBlock]:
+        del data, mime_type, max_extracted_characters, max_pages, max_blocks
         outcome = self.outcomes[min(self.calls, len(self.outcomes) - 1)]
         self.calls += 1
         if isinstance(outcome, Exception):
@@ -188,6 +196,29 @@ def test_parse_attempt_limit_cannot_exceed_three(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_parser_budget_failure_is_stable_and_not_retried(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    storage = LocalObjectStorage(tmp_path)
+    document = await _seed_document(db_session, storage)
+    parser = SequencedParser([DocumentParseError("document_character_limit_exceeded")])
+    dependencies = IngestionDependencies(
+        session=db_session,
+        storage=storage,
+        parser=parser,
+        embedding_provider=FakeEmbeddingProvider(),
+    )
+
+    result = await build_ingestion_graph(dependencies).ainvoke(
+        {"document_id": document.id}
+    )
+
+    assert parser.calls == 1
+    assert result["status"] == DocumentState.FAILED
+    assert result["error_summary"] == ("parse_failed:document_character_limit_exceeded")
+
+
+@pytest.mark.asyncio
 async def test_reingestion_of_same_content_is_idempotent(
     db_session: AsyncSession, tmp_path: Path
 ) -> None:
@@ -262,6 +293,7 @@ async def test_embedding_shape_failure_preserves_previous_ready_chunks(
         embedding_provider=InconsistentEmbeddingProvider(),
         chunk_size=10,
         chunk_overlap=2,
+        parser_version="structured-v2",
     )
 
     result = await build_ingestion_graph(bad_dependencies).ainvoke(
@@ -301,15 +333,24 @@ async def test_successful_reingestion_atomically_replaces_stale_chunks(
         chunk_size=10,
         chunk_overlap=2,
     )
-    graph = build_ingestion_graph(dependencies)
-
-    await graph.ainvoke({"document_id": document.id})
+    await build_ingestion_graph(dependencies).ainvoke({"document_id": document.id})
     old_ids = set(
         await db_session.scalars(
             select(DocumentChunk.id).where(DocumentChunk.document_id == document.id)
         )
     )
-    await graph.ainvoke({"document_id": document.id})
+    replacement_dependencies = IngestionDependencies(
+        session=db_session,
+        storage=storage,
+        parser=parser,
+        embedding_provider=FakeEmbeddingProvider(),
+        chunk_size=10,
+        chunk_overlap=2,
+        parser_version="structured-v2",
+    )
+    await build_ingestion_graph(replacement_dependencies).ainvoke(
+        {"document_id": document.id}
+    )
     replacements = list(
         await db_session.scalars(
             select(DocumentChunk)
@@ -365,3 +406,130 @@ async def test_persist_failure_rolls_back_stale_chunk_deletion(
 
     assert result["error_summary"] == "persistence_failed:chunk_replacement_failed"
     assert remaining_ids == original_ids
+
+
+@pytest.mark.asyncio
+async def test_embedding_provider_is_called_in_bounded_batches(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    storage = LocalObjectStorage(tmp_path)
+    document = await _seed_document(db_session, storage)
+    provider = FakeEmbeddingProvider(model_key="fake-v1")
+    dependencies = IngestionDependencies(
+        session=db_session,
+        storage=storage,
+        parser=SequencedParser(
+            [[TextBlock("one two three four five six", {"line": 1}, {})]]
+        ),
+        embedding_provider=provider,
+        chunk_size=5,
+        chunk_overlap=0,
+        max_embedding_batch_size=2,
+    )
+
+    result = await build_ingestion_graph(dependencies).ainvoke(
+        {"document_id": document.id}
+    )
+
+    assert result["status"] == DocumentState.READY
+    assert provider.calls
+    assert all(len(batch) <= 2 for batch in provider.calls)
+
+
+@pytest.mark.asyncio
+async def test_same_pipeline_fingerprint_skips_provider_and_preserves_chunk_ids(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    storage = LocalObjectStorage(tmp_path)
+    document = await _seed_document(db_session, storage)
+    parser = SequencedParser([[TextBlock("stable embedded content", {"line": 1}, {})]])
+    first_provider = FakeEmbeddingProvider(model_key="fake-v1")
+    first_dependencies = IngestionDependencies(
+        session=db_session,
+        storage=storage,
+        parser=parser,
+        embedding_provider=first_provider,
+    )
+    await build_ingestion_graph(first_dependencies).ainvoke(
+        {"document_id": document.id}
+    )
+    first_ids = list(
+        await db_session.scalars(
+            select(DocumentChunk.id).where(DocumentChunk.document_id == document.id)
+        )
+    )
+    duplicate_provider = FakeEmbeddingProvider(model_key="fake-v1")
+    duplicate_dependencies = IngestionDependencies(
+        session=db_session,
+        storage=storage,
+        parser=parser,
+        embedding_provider=duplicate_provider,
+    )
+
+    result = await build_ingestion_graph(duplicate_dependencies).ainvoke(
+        {"document_id": document.id}
+    )
+    second_ids = list(
+        await db_session.scalars(
+            select(DocumentChunk.id).where(DocumentChunk.document_id == document.id)
+        )
+    )
+
+    assert result["status"] == DocumentState.READY
+    assert duplicate_provider.calls == []
+    assert second_ids == first_ids
+
+
+@pytest.mark.asyncio
+async def test_new_embedding_model_key_replaces_identical_text_embeddings(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    storage = LocalObjectStorage(tmp_path)
+    document = await _seed_document(db_session, storage)
+    parser = SequencedParser([[TextBlock("stable embedded content", {"line": 1}, {})]])
+    await build_ingestion_graph(
+        IngestionDependencies(
+            session=db_session,
+            storage=storage,
+            parser=parser,
+            embedding_provider=FakeEmbeddingProvider(model_key="fake-v1"),
+        )
+    ).ainvoke({"document_id": document.id})
+    first_ids = set(
+        await db_session.scalars(
+            select(DocumentChunk.id).where(DocumentChunk.document_id == document.id)
+        )
+    )
+    first_embeddings = list(
+        await db_session.scalars(
+            select(DocumentChunk.embedding).where(
+                DocumentChunk.document_id == document.id
+            )
+        )
+    )
+    new_provider = FakeEmbeddingProvider(model_key="fake-v2")
+
+    await build_ingestion_graph(
+        IngestionDependencies(
+            session=db_session,
+            storage=storage,
+            parser=parser,
+            embedding_provider=new_provider,
+        )
+    ).ainvoke({"document_id": document.id})
+    second_ids = set(
+        await db_session.scalars(
+            select(DocumentChunk.id).where(DocumentChunk.document_id == document.id)
+        )
+    )
+    second_embeddings = list(
+        await db_session.scalars(
+            select(DocumentChunk.embedding).where(
+                DocumentChunk.document_id == document.id
+            )
+        )
+    )
+
+    assert new_provider.calls
+    assert second_ids.isdisjoint(first_ids)
+    assert second_embeddings != first_embeddings

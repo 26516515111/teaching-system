@@ -19,6 +19,12 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    op.add_column(
+        "documents", sa.Column("active_ingestion_id", sa.Uuid(), nullable=True)
+    )
+    op.add_column(
+        "documents", sa.Column("ingestion_fingerprint", sa.String(64), nullable=True)
+    )
     op.create_table(
         "document_chunks",
         sa.Column("document_id", sa.Uuid(), nullable=False),
@@ -62,6 +68,16 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_document_chunks_embedding_hnsw", table_name="document_chunks")
-    op.drop_index("ix_document_chunks_document_hash", table_name="document_chunks")
-    op.drop_table("document_chunks")
+    op.drop_index(
+        "ix_document_chunks_embedding_hnsw",
+        table_name="document_chunks",
+        if_exists=True,
+    )
+    op.drop_index(
+        "ix_document_chunks_document_hash",
+        table_name="document_chunks",
+        if_exists=True,
+    )
+    op.drop_table("document_chunks", if_exists=True)
+    op.drop_column("documents", "ingestion_fingerprint", if_exists=True)
+    op.drop_column("documents", "active_ingestion_id", if_exists=True)

@@ -32,11 +32,15 @@ class _SourceSpan:
 
 
 def chunk_blocks(
-    blocks: list[TextBlock], *, chunk_size: int, overlap: int
+    blocks: list[TextBlock],
+    *,
+    chunk_size: int,
+    overlap: int,
+    max_chunks: int = 10_000,
 ) -> list[ChunkDraft]:
     """Create stable character chunks while retaining intersected source blocks."""
 
-    if chunk_size <= 0 or overlap < 0 or overlap >= chunk_size:
+    if chunk_size <= 0 or overlap < 0 or overlap >= chunk_size or max_chunks <= 0:
         raise ChunkingError("invalid_chunking_parameters")
     populated = [block for block in blocks if block.text.strip()]
     if not populated:
@@ -58,14 +62,24 @@ def chunk_blocks(
 
     drafts: list[ChunkDraft] = []
     step = chunk_size - overlap
+    left = 0
+    right = 0
     for start in range(0, len(full_text), step):
         end = min(start + chunk_size, len(full_text))
         text = full_text[start:end]
         if not text:
             continue
-        sources = [span for span in spans if span.start < end and span.end > start]
+        while left < len(spans) and spans[left].end <= start:
+            left += 1
+        if right < left:
+            right = left
+        while right < len(spans) and spans[right].start < end:
+            right += 1
+        sources = spans[left:right]
         if not sources:
             continue
+        if len(drafts) >= max_chunks:
+            raise ChunkingError("chunk_limit_exceeded")
         drafts.append(
             ChunkDraft(
                 ordinal=len(drafts),

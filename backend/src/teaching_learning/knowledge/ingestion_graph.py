@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypedDict
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from langchain_core._api.deprecation import LangChainPendingDeprecationWarning
 from sqlalchemy import delete, select, text
@@ -42,6 +44,9 @@ class IngestionState(TypedDict, total=False):
     """Serializable state carried across ingestion nodes."""
 
     document_id: UUID
+    ingestion_id: UUID
+    fingerprint: str
+    terminal: bool
     status: DocumentState
     parse_attempts: int
     error_summary: str | None
@@ -62,10 +67,56 @@ class IngestionDependencies:
     chunk_size: int = 1000
     chunk_overlap: int = 150
     max_parse_attempts: int = 3
+    max_extracted_characters: int = 2_000_000
+    max_pages: int = 2_000
+    max_blocks: int = 20_000
+    max_chunks: int = 10_000
+    max_embedding_batch_size: int = 64
+    parser_version: str = "structured-v1"
+    chunker_version: str = "character-v1"
 
     def __post_init__(self) -> None:
         if not 1 <= self.max_parse_attempts <= 3:
             raise ValueError("invalid_parse_attempt_limit")
+        if (
+            min(
+                self.max_extracted_characters,
+                self.max_pages,
+                self.max_blocks,
+                self.max_chunks,
+                self.max_embedding_batch_size,
+            )
+            <= 0
+        ):
+            raise ValueError("invalid_ingestion_budget")
+        if not self.embedding_provider.model_key:
+            raise ValueError("invalid_embedding_model_key")
+
+
+def _pipeline_fingerprint(
+    document: Document, dependencies: IngestionDependencies
+) -> str:
+    payload = {
+        "content_hash": document.content_hash,
+        "parser_version": dependencies.parser_version,
+        "chunker_version": dependencies.chunker_version,
+        "chunk_size": dependencies.chunk_size,
+        "chunk_overlap": dependencies.chunk_overlap,
+        "max_extracted_characters": dependencies.max_extracted_characters,
+        "max_pages": dependencies.max_pages,
+        "max_blocks": dependencies.max_blocks,
+        "max_chunks": dependencies.max_chunks,
+        "embedding_model_key": dependencies.embedding_provider.model_key,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+async def _lock_document(session: AsyncSession, document_id: UUID) -> None:
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:lock_id)"),
+        {"lock_id": _document_lock_id(document_id)},
+    )
 
 
 async def mark_processing_node(
@@ -73,17 +124,55 @@ async def mark_processing_node(
 ) -> IngestionState:
     """Durably transition a known document to processing."""
 
-    document = await dependencies.session.get(Document, state["document_id"])
-    if document is None:
-        await dependencies.session.rollback()
-        return {
-            "status": DocumentState.FAILED,
-            "error_summary": "document_not_found",
-        }
-    document.state = DocumentState.PROCESSING
-    document.error_summary = None
-    await dependencies.session.commit()
-    return {"status": DocumentState.PROCESSING, "error_summary": None}
+    session = dependencies.session
+    if session.in_transaction():
+        await session.rollback()
+    ingestion_id = state.get("ingestion_id", uuid4())
+    async with session.begin():
+        await _lock_document(session, state["document_id"])
+        document = await session.scalar(
+            select(Document)
+            .where(Document.id == state["document_id"])
+            .with_for_update()
+        )
+        if document is None:
+            return {
+                "ingestion_id": ingestion_id,
+                "status": DocumentState.FAILED,
+                "terminal": True,
+                "error_summary": "document_not_found",
+            }
+        fingerprint = _pipeline_fingerprint(document, dependencies)
+        has_chunks = (
+            await session.scalar(
+                select(DocumentChunk.id)
+                .where(DocumentChunk.document_id == document.id)
+                .limit(1)
+            )
+            is not None
+        )
+        if (
+            document.state == DocumentState.READY
+            and document.ingestion_fingerprint == fingerprint
+            and has_chunks
+        ):
+            return {
+                "ingestion_id": ingestion_id,
+                "fingerprint": fingerprint,
+                "status": DocumentState.READY,
+                "terminal": True,
+                "error_summary": None,
+            }
+        document.active_ingestion_id = ingestion_id
+        document.state = DocumentState.PROCESSING
+        document.error_summary = None
+    return {
+        "ingestion_id": ingestion_id,
+        "fingerprint": fingerprint,
+        "status": DocumentState.PROCESSING,
+        "terminal": False,
+        "error_summary": None,
+    }
 
 
 async def parse_node(
@@ -105,7 +194,13 @@ async def parse_node(
     for attempt in range(1, dependencies.max_parse_attempts + 1):
         try:
             data = dependencies.storage.get_bytes(storage_key)
-            blocks = dependencies.parser(data, mime_type)
+            blocks = dependencies.parser(
+                data,
+                mime_type,
+                max_extracted_characters=dependencies.max_extracted_characters,
+                max_pages=dependencies.max_pages,
+                max_blocks=dependencies.max_blocks,
+            )
             if not blocks:
                 raise DocumentParseError("document_has_no_extractable_text")
             return {
@@ -115,6 +210,11 @@ async def parse_node(
             }
         except DocumentParseError as error:
             last_error = str(error) or "document_parse_failed"
+            if last_error.endswith("_limit_exceeded"):
+                return {
+                    "parse_attempts": attempt,
+                    "error_summary": f"parse_failed:{last_error}",
+                }
         except Exception:
             last_error = "document_parse_failed"
     return {
@@ -133,8 +233,11 @@ async def chunk_node(
             state.get("blocks", []),
             chunk_size=dependencies.chunk_size,
             overlap=dependencies.chunk_overlap,
+            max_chunks=dependencies.max_chunks,
         )
-    except Exception:
+    except Exception as error:
+        if str(error) == "chunk_limit_exceeded":
+            return {"error_summary": "chunking_failed:chunk_limit_exceeded"}
         return {"error_summary": "chunking_failed:invalid_chunks"}
     if not chunks:
         return {"error_summary": "chunking_failed:no_chunks"}
@@ -148,11 +251,20 @@ async def embed_node(
 
     texts = [chunk.text for chunk in state.get("chunks", [])]
     try:
-        raw_vectors = await dependencies.embedding_provider.embed(texts)
+        vectors: list[list[float]] = []
+        batch_size = dependencies.max_embedding_batch_size
+        for start in range(0, len(texts), batch_size):
+            batch_texts = texts[start : start + batch_size]
+            raw_batch = await dependencies.embedding_provider.embed(batch_texts)
+            vectors.extend(
+                validate_embedding_batch(
+                    batch_texts,
+                    raw_batch,
+                    expected_dimension=dependencies.embedding_provider.dimension,
+                )
+            )
         vectors = validate_embedding_batch(
-            texts,
-            raw_vectors,
-            expected_dimension=dependencies.embedding_provider.dimension,
+            texts, vectors, expected_dimension=dependencies.embedding_provider.dimension
         )
     except EmbeddingBatchError as error:
         return {"error_summary": f"embedding_failed:{error}"}
@@ -186,14 +298,15 @@ async def persist_node(
         await session.rollback()
     drafts = state.get("chunks", [])
     embeddings = state.get("embeddings", [])
-    if len(drafts) != len(embeddings):
+    if (
+        len(drafts) != len(embeddings)
+        or state.get("ingestion_id") is None
+        or state.get("fingerprint") is None
+    ):
         return {"error_summary": "persistence_failed:chunk_replacement_failed"}
     try:
         async with session.begin():
-            await session.execute(
-                text("SELECT pg_advisory_xact_lock(:lock_id)"),
-                {"lock_id": _document_lock_id(state["document_id"])},
-            )
+            await _lock_document(session, state["document_id"])
             document = await session.scalar(
                 select(Document)
                 .where(Document.id == state["document_id"])
@@ -201,6 +314,12 @@ async def persist_node(
             )
             if document is None:
                 raise LookupError("document_not_found")
+            if document.active_ingestion_id != state.get("ingestion_id"):
+                return {
+                    "status": document.state,
+                    "terminal": True,
+                    "error_summary": None,
+                }
             existing = list(
                 await session.scalars(
                     select(DocumentChunk)
@@ -208,7 +327,9 @@ async def persist_node(
                     .order_by(DocumentChunk.ordinal)
                 )
             )
-            if not _chunks_match(existing, drafts):
+            if document.ingestion_fingerprint != state.get(
+                "fingerprint"
+            ) or not _chunks_match(existing, drafts):
                 await session.execute(
                     delete(DocumentChunk).where(
                         DocumentChunk.document_id == document.id
@@ -231,6 +352,8 @@ async def persist_node(
                 await session.flush()
             document.state = DocumentState.READY
             document.error_summary = None
+            document.ingestion_fingerprint = state["fingerprint"]
+            document.active_ingestion_id = None
         return {"status": DocumentState.READY, "error_summary": None}
     except Exception:
         await session.rollback()
@@ -244,17 +367,33 @@ async def mark_failed_node(
 
     if dependencies.session.in_transaction():
         await dependencies.session.rollback()
-    document = await dependencies.session.get(Document, state["document_id"])
-    if document is not None:
+    session = dependencies.session
+    async with session.begin():
+        await _lock_document(session, state["document_id"])
+        document = await session.scalar(
+            select(Document)
+            .where(Document.id == state["document_id"])
+            .with_for_update()
+        )
+        if document is None:
+            return {"status": DocumentState.FAILED, "terminal": True}
+        if state.get(
+            "ingestion_id"
+        ) is None or document.active_ingestion_id != state.get("ingestion_id"):
+            return {
+                "status": document.state,
+                "terminal": True,
+                "error_summary": document.error_summary,
+            }
         document.state = DocumentState.FAILED
         document.error_summary = state.get("error_summary") or "ingestion_failed"
-        await dependencies.session.commit()
-    else:
-        await dependencies.session.rollback()
-    return {"status": DocumentState.FAILED}
+        document.active_ingestion_id = None
+    return {"status": DocumentState.FAILED, "terminal": True}
 
 
 def _route_after_processing(state: IngestionState) -> str:
+    if state.get("terminal"):
+        return "done"
     return "failed" if state.get("error_summary") else "parse"
 
 
@@ -294,7 +433,7 @@ def build_ingestion_graph(dependencies: IngestionDependencies):  # type: ignore[
     graph.add_conditional_edges(
         "processing",
         _route_after_processing,
-        {"parse": "parse", "failed": "failed"},
+        {"parse": "parse", "failed": "failed", "done": END},
     )
     graph.add_conditional_edges(
         "parse",

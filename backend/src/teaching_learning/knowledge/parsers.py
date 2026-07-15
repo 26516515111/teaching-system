@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from dataclasses import dataclass
 from io import BytesIO
+from typing import Protocol
 
 from docx import Document as WordDocument
 from pptx import Presentation
 from pypdf import PdfReader
 
-PDF_MIME = "application/pdf"
-DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-TEXT_MIME = "text/plain"
-MARKDOWN_MIME = "text/markdown"
+from teaching_learning.knowledge.document_formats import (
+    DOCX_MIME,
+    MARKDOWN_MIME,
+    PDF_MIME,
+    PPTX_MIME,
+    TEXT_MIME,
+)
+
+DEFAULT_MAX_EXTRACTED_CHARACTERS = 2_000_000
+DEFAULT_MAX_PAGES = 2_000
+DEFAULT_MAX_BLOCKS = 20_000
 
 Location = dict[str, int | str]
 Metadata = dict[str, object]
@@ -34,13 +40,45 @@ class TextBlock:
     metadata: Metadata
 
 
-Parser = Callable[[bytes, str], list[TextBlock]]
+class Parser(Protocol):
+    def __call__(
+        self,
+        data: bytes,
+        mime_type: str,
+        *,
+        max_extracted_characters: int,
+        max_pages: int,
+        max_blocks: int,
+    ) -> list[TextBlock]: ...
 
 
-def parse_document(data: bytes, mime_type: str) -> list[TextBlock]:
+@dataclass
+class _ExtractionBudget:
+    max_characters: int
+    max_blocks: int
+    characters: int = 0
+    blocks: int = 0
+
+    def account(self, text: str) -> None:
+        self.blocks += 1
+        if self.blocks > self.max_blocks:
+            raise DocumentParseError("document_block_limit_exceeded")
+        self.characters += len(text)
+        if self.characters > self.max_characters:
+            raise DocumentParseError("document_character_limit_exceeded")
+
+
+def parse_document(
+    data: bytes,
+    mime_type: str,
+    *,
+    max_extracted_characters: int = DEFAULT_MAX_EXTRACTED_CHARACTERS,
+    max_pages: int = DEFAULT_MAX_PAGES,
+    max_blocks: int = DEFAULT_MAX_BLOCKS,
+) -> list[TextBlock]:
     """Parse one supported binary payload into non-empty located blocks."""
 
-    parsers: dict[str, Parser] = {
+    parsers = {
         PDF_MIME: _parse_pdf,
         DOCX_MIME: _parse_docx,
         PPTX_MIME: _parse_pptx,
@@ -50,8 +88,11 @@ def parse_document(data: bytes, mime_type: str) -> list[TextBlock]:
     parser = parsers.get(mime_type)
     if parser is None:
         raise DocumentParseError("unsupported_document_type")
+    if min(max_extracted_characters, max_pages, max_blocks) < 0:
+        raise DocumentParseError("invalid_document_limits")
+    budget = _ExtractionBudget(max_extracted_characters, max_blocks)
     try:
-        blocks = parser(data, mime_type)
+        blocks = parser(data, mime_type, budget, max_pages)
     except DocumentParseError:
         raise
     except Exception as error:
@@ -62,38 +103,61 @@ def parse_document(data: bytes, mime_type: str) -> list[TextBlock]:
     return non_empty
 
 
-def _parse_pdf(data: bytes, mime_type: str) -> list[TextBlock]:
+def _parse_pdf(
+    data: bytes, mime_type: str, budget: _ExtractionBudget, max_pages: int
+) -> list[TextBlock]:
     reader = PdfReader(BytesIO(data))
-    return [
-        TextBlock(
-            text=text,
-            location={"page": page_number},
-            metadata={"mime_type": mime_type, "kind": "page"},
-        )
-        for page_number, page in enumerate(reader.pages, start=1)
-        if (text := (page.extract_text() or "").strip())
-    ]
+    if len(reader.pages) > max_pages:
+        raise DocumentParseError("document_page_limit_exceeded")
+    blocks: list[TextBlock] = []
+    for page_number, page in enumerate(reader.pages, start=1):
+        text = (page.extract_text() or "").strip()
+        if text:
+            budget.account(text)
+            blocks.append(
+                TextBlock(
+                    text=text,
+                    location={"page": page_number},
+                    metadata={"mime_type": mime_type, "kind": "page"},
+                )
+            )
+    return blocks
 
 
-def _parse_docx(data: bytes, mime_type: str) -> list[TextBlock]:
+def _parse_docx(
+    data: bytes, mime_type: str, budget: _ExtractionBudget, max_pages: int
+) -> list[TextBlock]:
+    del max_pages
     document = WordDocument(BytesIO(data))
-    return [
-        TextBlock(
-            text=text,
-            location={"paragraph": paragraph_number},
-            metadata={
-                "mime_type": mime_type,
-                "kind": "paragraph",
-                "style": paragraph.style.name if paragraph.style is not None else None,
-            },
-        )
-        for paragraph_number, paragraph in enumerate(document.paragraphs, start=1)
-        if (text := paragraph.text.strip())
-    ]
+    blocks: list[TextBlock] = []
+    for paragraph_number, paragraph in enumerate(document.paragraphs, start=1):
+        text = paragraph.text.strip()
+        if text:
+            budget.account(text)
+            blocks.append(
+                TextBlock(
+                    text=text,
+                    location={"paragraph": paragraph_number},
+                    metadata={
+                        "mime_type": mime_type,
+                        "kind": "paragraph",
+                        "style": (
+                            paragraph.style.name
+                            if paragraph.style is not None
+                            else None
+                        ),
+                    },
+                )
+            )
+    return blocks
 
 
-def _parse_pptx(data: bytes, mime_type: str) -> list[TextBlock]:
+def _parse_pptx(
+    data: bytes, mime_type: str, budget: _ExtractionBudget, max_pages: int
+) -> list[TextBlock]:
     presentation = Presentation(BytesIO(data))
+    if len(presentation.slides) > max_pages:
+        raise DocumentParseError("document_page_limit_exceeded")
     blocks: list[TextBlock] = []
     for slide_number, slide in enumerate(presentation.slides, start=1):
         for shape_number, shape in enumerate(slide.shapes, start=1):
@@ -104,6 +168,7 @@ def _parse_pptx(data: bytes, mime_type: str) -> list[TextBlock]:
             ):
                 text = paragraph.text.strip()
                 if text:
+                    budget.account(text)
                     blocks.append(
                         TextBlock(
                             text=text,
@@ -128,19 +193,29 @@ def _decode_utf8(data: bytes) -> str:
         raise DocumentParseError("document_parse_failed") from error
 
 
-def _parse_text(data: bytes, mime_type: str) -> list[TextBlock]:
-    return [
-        TextBlock(
-            text=text,
-            location={"line": line_number},
-            metadata={"mime_type": mime_type, "kind": "line"},
-        )
-        for line_number, line in enumerate(_decode_utf8(data).splitlines(), start=1)
-        if (text := line.strip())
-    ]
+def _parse_text(
+    data: bytes, mime_type: str, budget: _ExtractionBudget, max_pages: int
+) -> list[TextBlock]:
+    del max_pages
+    blocks: list[TextBlock] = []
+    for line_number, line in enumerate(_decode_utf8(data).splitlines(), start=1):
+        text = line.strip()
+        if text:
+            budget.account(text)
+            blocks.append(
+                TextBlock(
+                    text=text,
+                    location={"line": line_number},
+                    metadata={"mime_type": mime_type, "kind": "line"},
+                )
+            )
+    return blocks
 
 
-def _parse_markdown(data: bytes, mime_type: str) -> list[TextBlock]:
+def _parse_markdown(
+    data: bytes, mime_type: str, budget: _ExtractionBudget, max_pages: int
+) -> list[TextBlock]:
+    del max_pages
     lines = _decode_utf8(data).splitlines()
     blocks: list[TextBlock] = []
     headings: list[str] = []
@@ -151,6 +226,7 @@ def _parse_markdown(data: bytes, mime_type: str) -> list[TextBlock]:
         nonlocal paragraph_lines, paragraph_start
         text = " ".join(part.strip() for part in paragraph_lines).strip()
         if text:
+            budget.account(text)
             location: Location = {"line": paragraph_start}
             if headings:
                 location["heading"] = headings[-1]
@@ -178,6 +254,7 @@ def _parse_markdown(data: bytes, mime_type: str) -> list[TextBlock]:
                 continue
             headings = headings[: level - 1]
             headings.append(title)
+            budget.account(title)
             blocks.append(
                 TextBlock(
                     text=title,

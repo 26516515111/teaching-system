@@ -75,3 +75,13 @@ def test_chunk_ordinals_remain_contiguous_when_separator_windows_are_skipped() -
     )
 
     assert [chunk.ordinal for chunk in chunks] == [0, 1]
+
+
+def test_chunking_stops_at_explicit_chunk_budget() -> None:
+    with pytest.raises(ChunkingError, match="^chunk_limit_exceeded$"):
+        chunk_blocks(
+            [TextBlock("abcdefghijklmnopqrstuvwxyz", {"line": 1}, {})],
+            chunk_size=5,
+            overlap=1,
+            max_chunks=2,
+        )

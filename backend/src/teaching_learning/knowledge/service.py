@@ -15,19 +15,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from teaching_learning.config import Settings
 from teaching_learning.courses.models import Course
 from teaching_learning.identity.models import User, UserRole
+from teaching_learning.knowledge.document_formats import (
+    DOCX_MIME,
+    PDF_MIME,
+    PPTX_MIME,
+    SUPPORTED_DOCUMENT_TYPES,
+)
 from teaching_learning.knowledge.models import Document, DocumentState
 from teaching_learning.providers.storage import ObjectStorage
 
-PDF_MIME = "application/pdf"
-DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-ALLOWED_DOCUMENT_TYPES = {
-    PDF_MIME: ".pdf",
-    DOCX_MIME: ".docx",
-    PPTX_MIME: ".pptx",
-    "text/plain": ".txt",
-    "text/markdown": ".md",
-}
+ALLOWED_DOCUMENT_TYPES = SUPPORTED_DOCUMENT_TYPES
 OOXML_REQUIRED_MEMBER = {
     DOCX_MIME: "word/document.xml",
     PPTX_MIME: "ppt/presentation.xml",

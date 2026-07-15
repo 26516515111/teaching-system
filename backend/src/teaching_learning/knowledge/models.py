@@ -63,6 +63,8 @@ class Document(UUIDTimestampMixin, Base):
         nullable=False,
     )
     error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    active_ingestion_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
+    ingestion_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     course: Mapped[Course] = relationship()
     uploader: Mapped[User] = relationship()

@@ -92,7 +92,7 @@ async def test_vector_distance_orders_nearest_chunks_and_round_trips_source_meta
     chunks = list(
         await db_session.scalars(
             select(DocumentChunk).order_by(
-                DocumentChunk.embedding.l2_distance(_vector(1.0, 0.0))
+                DocumentChunk.embedding.cosine_distance(_vector(1.0, 0.0))
             )
         )
     )

@@ -13,6 +13,7 @@ class EmbeddingProvider(Protocol):
     """OpenAI-compatible embedding boundary used by ingestion."""
 
     dimension: int
+    model_key: str
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         """Return one fixed-width vector per input text."""
