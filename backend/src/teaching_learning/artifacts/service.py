@@ -105,8 +105,6 @@ class ArtifactService:
             filename = (
                 f"artifact-{source_version_id}.{FORMAT_EXTENSIONS[artifact_format]}"
             )
-            key = self.storage.key_for(filename, rendered)
-            object_preexisted = self.storage.exists(key)
             stored_key = self.storage.put_bytes(filename, rendered)
             artifact = Artifact(
                 id=uuid4(),
@@ -117,12 +115,10 @@ class ArtifactService:
                 mime_type=FORMAT_MIME_TYPES[artifact_format],
                 size_bytes=len(rendered),
             )
-            try:
-                persisted = await self.repository.save_artifact(artifact)
-            except BaseException:
-                if not object_preexisted:
-                    self.storage.delete(stored_key)
-                raise
+            # Never compensate with object deletion: a concurrent database winner can
+            # reference the same content-addressed key. Unreferenced objects are safe
+            # for a later storage garbage-collection pass.
+            persisted = await self.repository.save_artifact(artifact)
             artifacts.append(persisted)
         return artifacts
 

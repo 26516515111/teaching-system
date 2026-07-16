@@ -11,7 +11,7 @@ from teaching_learning.artifacts.models import FORMAT_EXTENSIONS
 from teaching_learning.artifacts.service import SqlAlchemyArtifactRepository
 from teaching_learning.config import get_settings
 from teaching_learning.identity.dependencies import CurrentUser, DbSession
-from teaching_learning.providers.storage import LocalObjectStorage
+from teaching_learning.providers.storage import LocalObjectStorage, UnsafeObjectKeyError
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
@@ -27,7 +27,7 @@ async def download_artifact(
     storage = LocalObjectStorage(get_settings().storage_root)
     try:
         data = storage.get_bytes(artifact.storage_key)
-    except FileNotFoundError as error:
+    except (OSError, UnsafeObjectKeyError) as error:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "artifact_storage_unavailable"
         ) from error

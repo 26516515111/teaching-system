@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from io import BytesIO
 from uuid import UUID, uuid4
 
@@ -234,7 +235,7 @@ async def test_failed_format_can_retry_without_rewriting_success(
 
 
 @pytest.mark.asyncio
-async def test_database_failure_compensates_new_storage_object(
+async def test_database_failure_keeps_content_addressed_object_without_record(
     tmp_path: object,
 ) -> None:
     approved = ApprovedContent.from_version(VERSION_ID, student_content())
@@ -246,7 +247,41 @@ async def test_database_failure_compensates_new_storage_object(
     with pytest.raises(RuntimeError, match="database unavailable"):
         await service.render_approved(VERSION_ID, uuid4())
 
-    assert not any(tmp_path.rglob("*.*"))  # type: ignore[union-attr]
+    assert any(tmp_path.rglob("*.*"))  # type: ignore[union-attr]
+    assert repository.artifacts == {}
+
+
+class WinnerAppearsRepository(FakeRepository):
+    async def save_artifact(self, artifact: Artifact) -> Artifact:
+        winner = Artifact(
+            id=uuid4(),
+            source_version_id=artifact.source_version_id,
+            format=artifact.format,
+            storage_key=artifact.storage_key,
+            sha256=artifact.sha256,
+            mime_type=artifact.mime_type,
+            size_bytes=artifact.size_bytes,
+        )
+        self.artifacts[(winner.source_version_id, winner.format)] = winner
+        raise RuntimeError("transaction lost after concurrent winner")
+
+
+@pytest.mark.asyncio
+async def test_loser_never_deletes_concurrent_winners_shared_object(
+    tmp_path: object,
+) -> None:
+    approved = ApprovedContent.from_version(VERSION_ID, student_content())
+    repository = WinnerAppearsRepository(approved)
+    storage = LocalObjectStorage(tmp_path)  # type: ignore[arg-type]
+    service = ArtifactService(repository, storage)
+
+    with pytest.raises(RuntimeError, match="concurrent winner"):
+        await service.render_approved(VERSION_ID, uuid4())
+
+    winner = repository.artifacts[(VERSION_ID, ArtifactFormat.MARKDOWN)]
+    winner_bytes = storage.get_bytes(winner.storage_key)
+    assert len(winner_bytes) == winner.size_bytes
+    assert hashlib.sha256(winner_bytes).hexdigest() == winner.sha256
 
 
 class CapturingSession:
