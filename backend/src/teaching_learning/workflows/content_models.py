@@ -158,6 +158,19 @@ class TeacherMaterialContent(StrictContentModel):
         )
         return upgraded
 
+    @model_validator(mode="after")
+    def reject_ambiguous_citations(self) -> "TeacherMaterialContent":
+        citation_ids = [citation.id for citation in self.citations]
+        if len(citation_ids) != len(set(citation_ids)):
+            raise ValueError("duplicate_citation_id")
+        reference_lists = [
+            *(section.citations for section in self.lesson.sections),
+            *(slide.citations for slide in self.slides),
+        ]
+        if any(len(items) != len(set(items)) for items in reference_lists):
+            raise ValueError("duplicate_citation_reference")
+        return self
+
 
 RoleContent = Annotated[
     StudentReviewContent | TeacherMaterialContent, Field(discriminator="audience")

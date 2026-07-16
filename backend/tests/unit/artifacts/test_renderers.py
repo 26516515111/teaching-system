@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import re
+from html import unescape
 from importlib.metadata import PackageNotFoundError, version
 from io import BytesIO
 from pathlib import Path
@@ -11,6 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 from docx import Document
 from pptx import Presentation
+from pydantic import ValidationError
 from pypdf import PdfReader
 from sqlalchemy.exc import IntegrityError
 
@@ -30,6 +33,12 @@ from teaching_learning.providers.storage import LocalObjectStorage
 from teaching_learning.workflows.content_models import VersionedContent
 
 VERSION_ID = UUID("12345678-1234-5678-1234-567812345678")
+
+MARKDOWN_ESCAPE = re.compile(r"\\([\\`*{}\[\]()#+\-.!_|>~^$])")
+
+
+def markdown_visible_text(data: bytes) -> str:
+    return unescape(MARKDOWN_ESCAPE.sub(r"\1", data.decode("utf-8")))
 
 
 def test_weasyprint_python_constraints_match_verified_environment() -> None:
@@ -127,10 +136,109 @@ def teacher_content(*, citation_id: str = "source-1") -> VersionedContent:
     )
 
 
+def test_student_markdown_treats_structured_text_as_literal() -> None:
+    payload = student_content().model_dump(mode="python")
+    content = payload["content"]
+    assert isinstance(content, dict)
+    injection = "<img src=x> ![x](https://evil.test/a)"
+    content["title"] = injection
+    content["sections"] = [{"heading": injection, "body": injection}]
+    approved = ApprovedContent.from_version(
+        VERSION_ID, VersionedContent.model_validate(payload)
+    )
+
+    markdown = MarkdownRenderer().render(approved).decode("utf-8")
+
+    assert "<img" not in markdown
+    assert "![x](" not in markdown
+    assert "&lt;img src=x&gt;" in markdown
+    assert r"\!\[x\]\(https://evil\.test/a\)" in markdown
+
+
+def test_teacher_markdown_escapes_every_structured_text_group() -> None:
+    payload = teacher_content().model_dump(mode="python")
+    content = payload["content"]
+    assert isinstance(content, dict)
+    injection = "<img src=x> ![x](https://evil.test/a)"
+    citation_id = "![ref](https://evil.test/ref)"
+    content.update(
+        title=injection,
+        objectives=[injection],
+        lesson={
+            "sections": [
+                {
+                    "heading": injection,
+                    "body": injection,
+                    "objectives": [injection],
+                    "citations": [citation_id],
+                }
+            ]
+        },
+        slides=[
+            {
+                "title": injection,
+                "bullets": [injection],
+                "speaker_notes": injection,
+                "lesson_section": injection,
+                "citations": [citation_id],
+            }
+        ],
+        citations=[
+            {
+                "id": citation_id,
+                "source": injection,
+                "locator": injection,
+            }
+        ],
+    )
+    approved = ApprovedContent.from_version(
+        VERSION_ID, VersionedContent.model_validate(payload)
+    )
+
+    markdown = MarkdownRenderer().render(approved).decode("utf-8")
+
+    assert "<img" not in markdown
+    assert "![x](" not in markdown
+    assert "](https://evil" not in markdown
+    assert markdown.count("&lt;img src=x&gt;") >= 8
+    assert r"\!\[ref\]\(https://evil\.test/ref\)" in markdown
+
+
+@pytest.mark.parametrize(
+    ("duplicate_kind", "expected_error"),
+    [
+        ("definition", "duplicate_citation_id"),
+        ("lesson_reference", "duplicate_citation_reference"),
+        ("slide_reference", "duplicate_citation_reference"),
+    ],
+)
+def test_teacher_content_rejects_ambiguous_duplicate_citations(
+    duplicate_kind: str, expected_error: str
+) -> None:
+    payload = teacher_content().model_dump(mode="python")
+    content = payload["content"]
+    assert isinstance(content, dict)
+    if duplicate_kind == "definition":
+        citations = content["citations"]
+        assert isinstance(citations, list)
+        citations.append(dict(citations[0]))
+    elif duplicate_kind == "lesson_reference":
+        lesson = content["lesson"]
+        assert isinstance(lesson, dict)
+        lesson["sections"][0]["citations"].append("source-1")  # type: ignore[index,union-attr]
+    else:
+        slides = content["slides"]
+        assert isinstance(slides, list)
+        slides[0]["citations"].append("source-1")  # type: ignore[index,union-attr]
+
+    with pytest.raises(ValidationError, match=expected_error):
+        VersionedContent.model_validate(payload)
+
+
 @pytest.mark.parametrize(
     ("renderer", "parser_text"),
     [
-        (MarkdownRenderer(), lambda data: data.decode("utf-8")),
+        (MarkdownRenderer(), markdown_visible_text),
         (
             WeasyPrintRenderer(),
             lambda data: "\n".join(

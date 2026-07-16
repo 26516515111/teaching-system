@@ -9,7 +9,7 @@ else
 NPM ?= npm
 endif
 
-.PHONY: check check-backend db-down db-up install-frontend migrate test-smoke
+.PHONY: check check-backend db-down db-up install-backend install-frontend migrate test-smoke
 
 check: check-backend
 
@@ -24,6 +24,9 @@ db-up:
 
 db-down:
 	docker compose down
+
+install-backend:
+	conda run -n $(CONDA_ENV) python -m pip install -c backend/constraints.txt -e "backend[dev]"
 
 migrate:
 	conda run -n $(CONDA_ENV) python -m alembic -c backend/alembic.ini upgrade head
