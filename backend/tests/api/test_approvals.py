@@ -8,7 +8,13 @@ import pytest_asyncio
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 
-from teaching_learning.approvals.models import Approval, AuditEvent, ResumeOutboxEvent
+from teaching_learning.approvals.models import (
+    Approval,
+    AuditEvent,
+    ContentType,
+    ResumeOutboxEvent,
+)
+from teaching_learning.approvals.service import create_content_version
 from teaching_learning.assessments.models import Task
 from teaching_learning.db import get_engine, get_sessionmaker
 from teaching_learning.identity.models import UserRole
@@ -231,20 +237,62 @@ async def test_one_decision_creates_exactly_one_atomic_record_set(
     assert "Idempotency-Key" not in evidence
 
 
-async def test_cross_task_version_and_non_waiting_task_are_rejected(
+async def test_unknown_and_cross_task_versions_are_hidden(
     api: ApiActors, waiting_task: TaskDto
 ) -> None:
     async with get_sessionmaker()() as session:
         other = await create_waiting_approval_task(
             session, owner_id=await actor_id(api.student)
         )
-    cross = api.student.post(
+    for version_id, key in (
+        (uuid4(), "unknown-version"),
+        (other.version_id, "cross-task"),
+    ):
+        response = api.student.post(
+            f"/api/tasks/{waiting_task.id}/approval",
+            json={"version_id": str(version_id), "decision": "approved"},
+            headers={"Idempotency-Key": key},
+        )
+        assert response.status_code == 404
+        assert response.json()["detail"] == "content_version_not_found"
+
+    non_owner = api.other_student.post(
         f"/api/tasks/{waiting_task.id}/approval",
         json=approval_payload(other),
-        headers={"Idempotency-Key": "cross-task"},
+        headers={"Idempotency-Key": "non-owner-cross-task"},
     )
-    assert cross.status_code == 409
-    assert cross.json()["detail"] == "content_version_not_waiting_approval"
+    assert non_owner.status_code == 404
+    assert non_owner.json()["detail"] == "task_not_found"
+
+
+async def test_same_task_stale_version_is_a_conflict(
+    api: ApiActors, waiting_task: TaskDto
+) -> None:
+    assert waiting_task.version_id is not None
+    async with get_sessionmaker()() as session:
+        await create_content_version(
+            session,
+            task_id=waiting_task.id,
+            content_type=ContentType.STUDENT_REVIEW,
+            content={
+                "audience": "student",
+                "title": "New current version",
+                "sections": [{"heading": "Update", "body": "Revised content."}],
+            },
+            parent_version_id=waiting_task.version_id,
+        )
+    stale = api.student.post(
+        f"/api/tasks/{waiting_task.id}/approval",
+        json=approval_payload(waiting_task),
+        headers={"Idempotency-Key": "same-task-stale"},
+    )
+    assert stale.status_code == 409
+    assert stale.json()["detail"] == "content_version_not_waiting_approval"
+
+
+async def test_non_waiting_task_is_a_conflict(
+    api: ApiActors, waiting_task: TaskDto
+) -> None:
 
     async with get_sessionmaker()() as session:
         task = await session.get(Task, waiting_task.id)

@@ -6,7 +6,6 @@ import pytest_asyncio
 from pydantic import ValidationError
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
-from tests.factories import create_waiting_approval_task
 
 from teaching_learning.approvals import service as approval_service
 from teaching_learning.approvals.models import (
@@ -27,6 +26,11 @@ from teaching_learning.approvals.service import (
 from teaching_learning.assessments.models import Task
 from teaching_learning.db import get_engine, get_sessionmaker
 from teaching_learning.identity.models import User, UserRole
+from teaching_learning.workflows.content_models import (
+    ContentSection,
+    StudentReviewContent,
+)
+from tests.factories import create_waiting_approval_task
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -149,8 +153,6 @@ async def test_content_creation_rejects_invalid_or_oversized_json(
 async def test_constructed_content_instance_is_deeply_revalidated(
     db_session: object,
 ) -> None:
-    from teaching_learning.workflows.content_models import StudentReviewContent
-
     owner = await persist_user(db_session)
     task = Task(
         student_id=owner.id,
@@ -171,6 +173,79 @@ async def test_constructed_content_instance_is_deeply_revalidated(
             content_type=ContentType.STUDENT_REVIEW,
             content=constructed,
         )
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        ContentSection.model_construct(heading="", body=""),
+        ContentSection.model_construct(heading=123, body="x" * 100_001),
+    ],
+)
+async def test_nested_constructed_content_is_deeply_revalidated_before_write(
+    db_session: object, section: ContentSection
+) -> None:
+    owner = await persist_user(db_session)
+    task = Task(
+        student_id=owner.id,
+        owner_id=owner.id,
+        owner_role=UserRole.STUDENT,
+        status="draft",
+    )
+    db_session.add(task)
+    await db_session.commit()
+
+    with pytest.raises(ContentValidationError, match="invalid_content"):
+        await create_content_version(
+            db_session,
+            task_id=task.id,
+            content_type=ContentType.STUDENT_REVIEW,
+            content={
+                "audience": "student",
+                "title": "Nested bypass",
+                "sections": [section],
+            },
+        )
+    assert await db_session.scalar(select(func.count(ContentVersion.id))) == 0
+
+
+async def test_valid_nested_and_top_level_content_models_remain_supported(
+    db_session: object,
+) -> None:
+    owner = await persist_user(db_session)
+    task = Task(
+        student_id=owner.id,
+        owner_id=owner.id,
+        owner_role=UserRole.STUDENT,
+        status="draft",
+    )
+    db_session.add(task)
+    await db_session.commit()
+    section = ContentSection(heading="Summary", body="Valid nested content.")
+    nested = await create_content_version(
+        db_session,
+        task_id=task.id,
+        content_type=ContentType.STUDENT_REVIEW,
+        content={
+            "audience": "student",
+            "title": "Nested model",
+            "sections": [section],
+        },
+    )
+    top_level = await create_content_version(
+        db_session,
+        task_id=task.id,
+        content_type=ContentType.STUDENT_REVIEW,
+        content=StudentReviewContent(
+            audience="student", title="Top-level model", sections=[section]
+        ),
+        parent_version_id=nested.id,
+    )
+
+    assert nested.content["sections"] == [
+        {"heading": "Summary", "body": "Valid nested content."}
+    ]
+    assert top_level.version_number == 2
 
 
 async def test_versions_are_sequential_parent_owned_and_immutable(

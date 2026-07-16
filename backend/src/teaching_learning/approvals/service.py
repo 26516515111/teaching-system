@@ -257,6 +257,14 @@ async def approve_content(
         task = await _owned_task(session, user, task_id)
         if task is None:
             raise ApprovalTaskNotFoundError("task_not_found")
+        version = await session.scalar(
+            select(ContentVersion).where(
+                ContentVersion.id == rebuilt.version_id,
+                ContentVersion.task_id == task.id,
+            )
+        )
+        if version is None:
+            raise ApprovalTaskNotFoundError("content_version_not_found")
 
         existing = await session.scalar(
             select(Approval).where(
@@ -281,14 +289,6 @@ async def approve_content(
         if task.status != "waiting_approval" or task.version_id is None:
             raise ApprovalStateError("task_not_waiting_approval")
         if task.version_id != rebuilt.version_id:
-            raise ApprovalStateError("content_version_not_waiting_approval")
-        version = await session.scalar(
-            select(ContentVersion).where(
-                ContentVersion.id == rebuilt.version_id,
-                ContentVersion.task_id == task.id,
-            )
-        )
-        if version is None:
             raise ApprovalStateError("content_version_not_waiting_approval")
 
         approval = Approval(

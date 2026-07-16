@@ -8,7 +8,7 @@ from teaching_learning.approvals.models import ContentType
 
 
 class StrictContentModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", revalidate_instances="always")
 
 
 class ContentSection(StrictContentModel):
