@@ -7,6 +7,12 @@
   min-width: 0;
 }
 
+.icon-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
 @media (max-width: 48rem) {
   .app-shell {
     grid-template-columns: minmax(0, 1fr);

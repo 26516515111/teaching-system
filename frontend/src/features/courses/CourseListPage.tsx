@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { LogIn, Plus } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 
@@ -79,20 +80,26 @@ export function CourseListPage() {
         {user.role === "teacher" ? (
           <button
             ref={dialogTriggerRef}
+            className="icon-label"
             type="button"
+            title="创建课程"
             onClick={() => {
               createMutation.reset();
               setDialog("create");
             }}
           >
+            <Plus size={16} aria-hidden="true" />
             创建课程
           </button>
         ) : (
           <button
             ref={dialogTriggerRef}
+            className="icon-label"
             type="button"
+            title="加入课程"
             onClick={() => setDialog("join")}
           >
+            <LogIn size={16} aria-hidden="true" />
             加入课程
           </button>
         )}

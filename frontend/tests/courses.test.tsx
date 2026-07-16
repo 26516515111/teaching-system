@@ -55,6 +55,58 @@ describe("course workspace", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("keeps shell, course, and document icon actions labeled with tooltips", async () => {
+    renderApp({ user: teacherUser(), courses: [] });
+
+    const shellActions = [
+      await screen.findByRole("link", { name: "课程" }),
+      screen.getByText("任务"),
+      screen.getByText("资料"),
+      screen.getByText("历史"),
+      screen.getByRole("button", { name: "退出登录" }),
+      screen.getByRole("button", { name: "创建课程" }),
+    ];
+    for (const action of shellActions) {
+      expect(action).toHaveAttribute("title", action.textContent);
+      expect(action.querySelector("svg.lucide")).toHaveAttribute(
+        "aria-hidden",
+        "true",
+      );
+    }
+
+    cleanup();
+    renderApp({ user: studentUser(), courses: [] });
+    const join = await screen.findByRole("button", { name: "加入课程" });
+    expect(join).toHaveAttribute("title", "加入课程");
+    expect(join.querySelector("svg.lucide")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+
+    cleanup();
+    renderApp({
+      user: teacherUser(),
+      courses: [course],
+      course,
+      documents: [document],
+      initialEntries: [`/courses/${course.id}`],
+    });
+    const upload = await screen.findByText("上传课程资料");
+    const remove = await screen.findByRole("button", {
+      name: "删除 第一章.md",
+    });
+    expect(upload).toHaveAttribute("title", "上传课程资料");
+    expect(upload.querySelector("svg.lucide")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(remove).toHaveAttribute("title", "删除 第一章.md");
+    expect(remove.querySelector("svg.lucide")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+  });
+
   it("creates a course from an accessible dialog", async () => {
     const user = userEvent.setup();
     const { fetchMock } = renderApp({ user: teacherUser(), courses: [] });

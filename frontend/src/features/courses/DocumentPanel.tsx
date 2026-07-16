@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Trash2, Upload } from "lucide-react";
 import type { ChangeEvent } from "react";
 
 import {
@@ -52,7 +53,10 @@ export function DocumentPanel({
         </h2>
         {canManage && (
           <label>
-            <span>上传课程资料</span>{" "}
+            <span className="icon-label" title="上传课程资料">
+              <Upload size={16} aria-hidden="true" />
+              上传课程资料
+            </span>{" "}
             <input
               type="file"
               aria-label="上传课程资料"
@@ -82,11 +86,14 @@ export function DocumentPanel({
             <span>{stateLabel[document.state]}</span>
             {canManage && (
               <button
+                className="icon-label"
                 type="button"
                 aria-label={`删除 ${document.original_filename}`}
+                title={`删除 ${document.original_filename}`}
                 onClick={() => remove.mutate(document.id)}
                 disabled={remove.isPending}
               >
+                <Trash2 size={16} aria-hidden="true" />
                 删除
               </button>
             )}

@@ -1,4 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  BookOpen,
+  ClipboardList,
+  History,
+  Library,
+  LogOut,
+} from "lucide-react";
 import { type CSSProperties, useEffect } from "react";
 import { Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
 
@@ -50,10 +57,22 @@ export function AppShell({ user }: { user: User }) {
       >
         <strong style={styles.brand}>教学工作台</strong>
         <nav style={styles.navLinks}>
-          <NavLink to="/courses">课程</NavLink>
-          <span aria-disabled="true">任务</span>
-          <span aria-disabled="true">资料</span>
-          <span aria-disabled="true">历史</span>
+          <NavLink className="icon-label" to="/courses" title="课程">
+            <BookOpen size={16} aria-hidden="true" />
+            课程
+          </NavLink>
+          <span className="icon-label" aria-disabled="true" title="任务">
+            <ClipboardList size={16} aria-hidden="true" />
+            任务
+          </span>
+          <span className="icon-label" aria-disabled="true" title="资料">
+            <Library size={16} aria-hidden="true" />
+            资料
+          </span>
+          <span className="icon-label" aria-disabled="true" title="历史">
+            <History size={16} aria-hidden="true" />
+            历史
+          </span>
         </nav>
       </aside>
 
@@ -64,10 +83,13 @@ export function AppShell({ user }: { user: User }) {
             <div>{user.display_name}</div>
           </div>
           <button
+            className="icon-label"
             type="button"
+            title="退出登录"
             onClick={() => logoutMutation.mutate()}
             disabled={logoutMutation.isPending}
           >
+            <LogOut size={16} aria-hidden="true" />
             退出登录
           </button>
         </header>
