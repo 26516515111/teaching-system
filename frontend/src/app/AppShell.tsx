@@ -12,6 +12,7 @@ import { Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { getSession, logout, type User } from "../api/auth";
 import { ApiProblem } from "../api/client";
 import "./AppShell.css";
+import { clearUserScopedQueries } from "./queryClient";
 
 export interface AppOutletContext {
   user: User;
@@ -42,7 +43,7 @@ export function AppShell({ user }: { user: User }) {
   const logoutMutation = useMutation({
     mutationFn: logout,
     onSuccess: () => {
-      client.clear();
+      clearUserScopedQueries(client);
       void navigate("/login", { replace: true });
     },
   });
@@ -122,7 +123,7 @@ function SessionExpiryWatcher() {
         error.status === 401
       ) {
         isRedirecting = true;
-        client.removeQueries({ queryKey: ["session"] });
+        clearUserScopedQueries(client);
         void navigate("/login", { replace: true });
       }
     };

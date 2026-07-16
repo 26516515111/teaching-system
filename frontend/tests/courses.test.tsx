@@ -171,13 +171,24 @@ describe("course workspace", () => {
 
   it("returns to login when joining reports an expired session", async () => {
     const user = userEvent.setup();
-    renderApp({ user: studentUser(), courses: [], joinStatus: 401 });
+    const { queryClient } = renderApp({
+      user: studentUser(),
+      courses: [],
+      joinStatus: 401,
+    });
+    queryClient.setQueryData(
+      ["courses", "old-course", "documents"],
+      [document],
+    );
 
     await user.click(await screen.findByRole("button", { name: "加入课程" }));
     await user.type(screen.getByLabelText("邀请码"), "invite-code-123456");
     await user.click(screen.getByRole("button", { name: "确认加入" }));
 
     expect(await screen.findByRole("heading", { name: "登录" })).toBeVisible();
+    expect(
+      queryClient.getQueryData(["courses", "old-course", "documents"]),
+    ).toBeUndefined();
   });
 
   it("shows document controls only to teachers", async () => {
@@ -321,18 +332,52 @@ describe("course workspace", () => {
   });
 
   it("uses responsive classes and a narrow-screen shell layout", async () => {
-    renderApp({ user: teacherUser(), courses: [] });
+    renderApp({ user: teacherUser(), courses: [course] });
 
     expect(await screen.findByLabelText("主导航")).toHaveClass(
       "app-navigation",
     );
     expect(screen.getByLabelText("上下文面板")).toHaveClass("app-context");
+    expect(
+      screen.getByRole("heading", { name: "课程" }).parentElement
+        ?.parentElement,
+    ).toHaveClass("course-heading");
+    expect(
+      (await screen.findByRole("link", { name: course.name })).closest("li"),
+    ).toHaveClass("course-card");
+
+    cleanup();
+    const longFilename = `${"超长文件名".repeat(20)}.md`;
+    renderApp({
+      user: teacherUser(),
+      courses: [course],
+      course,
+      documents: [{ ...document, original_filename: longFilename }],
+      initialEntries: [`/courses/${course.id}`],
+    });
+    expect(
+      (await screen.findByRole("heading", { name: "课程资料" })).parentElement,
+    ).toHaveClass("document-heading");
+    expect(screen.getByLabelText("上传课程资料")).toHaveClass(
+      "document-file-input",
+    );
+    const filename = await screen.findByText(longFilename);
+    expect(filename).toHaveClass("document-filename");
+    expect(filename.closest("li")).toHaveClass("document-row");
+
     const css = readFileSync(
       resolve(process.cwd(), "src/app/AppShell.css"),
       "utf8",
     );
     expect(css).toMatch(/@media\s*\(max-width:/);
     expect(css).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+    expect(css).toMatch(/\.course-heading[^}]*flex-wrap:\s*wrap/s);
+    expect(css).toMatch(/\.course-card[^}]*min-width:\s*0/s);
+    expect(css).toMatch(/\.document-heading[^}]*flex-wrap:\s*wrap/s);
+    expect(css).toMatch(/\.document-file-input[^}]*max-width:\s*100%/s);
+    expect(css).toMatch(/\.document-file-input[^}]*box-sizing:\s*border-box/s);
+    expect(css).toMatch(/\.document-row[^}]*minmax\(0,\s*1fr\)/s);
+    expect(css).toMatch(/\.document-filename[^}]*overflow-wrap:\s*anywhere/s);
   });
 
   it("shows a clear not-found page when a course does not exist", async () => {
@@ -349,8 +394,18 @@ describe("course workspace", () => {
   });
 
   it("returns to login when a business query reports an expired session", async () => {
-    renderApp({ user: teacherUser(), coursesStatus: 401 });
+    const { queryClient } = renderApp({
+      user: teacherUser(),
+      coursesStatus: 401,
+    });
+    queryClient.setQueryData(
+      ["courses", "old-course", "documents"],
+      [document],
+    );
 
     expect(await screen.findByRole("heading", { name: "登录" })).toBeVisible();
+    expect(
+      queryClient.getQueryData(["courses", "old-course", "documents"]),
+    ).toBeUndefined();
   });
 });

@@ -13,6 +13,55 @@
   gap: 0.4rem;
 }
 
+.course-heading,
+.document-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.course-card {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.course-card > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.document-upload {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.document-file-input {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+}
+
+.document-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.document-filename {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 @media (max-width: 48rem) {
   .app-shell {
     grid-template-columns: minmax(0, 1fr);
@@ -29,5 +78,20 @@
 
   .app-context {
     border-top: 1px solid #dbe2ea !important;
+  }
+
+  .course-heading,
+  .course-card,
+  .document-heading {
+    align-items: stretch;
+  }
+
+  .course-heading,
+  .document-heading {
+    flex-direction: column;
+  }
+
+  .document-row {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -72,7 +72,7 @@ export function CourseListPage() {
 
   return (
     <section>
-      <div style={headingRow}>
+      <div className="course-heading">
         <div>
           <h1 style={{ marginBottom: "0.25rem" }}>课程</h1>
           <p style={{ marginTop: 0, color: "#5c667a" }}>管理课程与共享资料。</p>
@@ -110,7 +110,7 @@ export function CourseListPage() {
       {courses.data?.length === 0 && <p>暂无课程。</p>}
       <ul style={{ display: "grid", gap: "0.75rem", padding: 0 }}>
         {courses.data?.map((course) => (
-          <li key={course.id} style={courseCard}>
+          <li key={course.id} className="course-card" style={courseCard}>
             <Link to={`/courses/${course.id}`}>
               <strong>{course.name}</strong>
             </Link>
@@ -217,14 +217,7 @@ function text(data: FormData, name: string) {
   return String(data.get(name) ?? "").trim();
 }
 
-const headingRow = {
-  display: "flex",
-  alignItems: "start",
-  justifyContent: "space-between",
-};
 const courseCard = {
-  display: "flex",
-  justifyContent: "space-between",
   padding: "1rem",
   border: "1px solid #dbe2ea",
   borderRadius: "0.5rem",

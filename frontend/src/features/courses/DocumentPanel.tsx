@@ -47,17 +47,18 @@ export function DocumentPanel({
 
   return (
     <section aria-labelledby="documents-title" style={{ marginTop: "2rem" }}>
-      <div style={{ display: "flex", justifyContent: "space-between" }}>
+      <div className="document-heading">
         <h2 id="documents-title" style={{ fontSize: "1.1rem" }}>
           课程资料
         </h2>
         {canManage && (
-          <label>
+          <label className="document-upload">
             <span className="icon-label" title="上传课程资料">
               <Upload size={16} aria-hidden="true" />
               上传课程资料
             </span>{" "}
             <input
+              className="document-file-input"
               type="file"
               aria-label="上传课程资料"
               accept=".pdf,.docx,.pptx,.txt,.md"
@@ -74,15 +75,15 @@ export function DocumentPanel({
         {documents.data?.map((document) => (
           <li
             key={document.id}
+            className="document-row"
             style={{
-              display: "grid",
-              gridTemplateColumns: "1fr auto auto",
-              gap: "1rem",
               padding: "0.8rem 0",
               borderBottom: "1px solid #dbe2ea",
             }}
           >
-            <span>{document.original_filename}</span>
+            <span className="document-filename">
+              {document.original_filename}
+            </span>
             <span>{stateLabel[document.state]}</span>
             {canManage && (
               <button

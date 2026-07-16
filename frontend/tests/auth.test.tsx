@@ -2,7 +2,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import { renderApp, studentUser } from "./helpers";
+import { renderApp, studentUser, teacherUser } from "./helpers";
 
 describe("authentication", () => {
   it("bootstraps the session and redirects unauthenticated users to login", async () => {
@@ -40,6 +40,34 @@ describe("authentication", () => {
         }),
       ),
     );
+  });
+
+  it("forces a fresh session and clears cached data when another user logs in", async () => {
+    const user = userEvent.setup();
+    const nextUser = studentUser();
+    const { fetchMock, queryClient } = renderApp({
+      user: nextUser,
+      initialEntries: ["/login"],
+    });
+    queryClient.setQueryData(["session"], teacherUser());
+    queryClient.setQueryData(["courses"], [{ id: "old-course" }]);
+    queryClient.setQueryData(
+      ["courses", "old-course", "documents"],
+      [{ id: "old-document" }],
+    );
+
+    await user.type(screen.getByLabelText("用户名或邮箱"), "student_one");
+    await user.type(screen.getByLabelText("密码"), "Correct-Horse-42");
+    await user.click(screen.getByRole("button", { name: "登录" }));
+
+    expect(await screen.findByText(nextUser.display_name)).toBeVisible();
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url === "/api/auth/me"),
+    ).toHaveLength(1);
+    expect(queryClient.getQueryData(["session"])).toEqual(nextUser);
+    expect(
+      queryClient.getQueryData(["courses", "old-course", "documents"]),
+    ).toBeUndefined();
   });
 
   it("registers a student with role-specific profile fields", async () => {

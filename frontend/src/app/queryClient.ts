@@ -12,4 +12,8 @@ export function createQueryClient(): QueryClient {
   });
 }
 
+export function clearUserScopedQueries(client: QueryClient): void {
+  client.removeQueries();
+}
+
 export const queryClient = createQueryClient();

@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { getSession, login } from "../../api/auth";
 import { ApiProblem } from "../../api/client";
+import { clearUserScopedQueries } from "../../app/queryClient";
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -13,6 +14,7 @@ export function LoginPage() {
   const mutation = useMutation({
     mutationFn: login,
     onSuccess: async () => {
+      clearUserScopedQueries(client);
       await client.fetchQuery({ queryKey: ["session"], queryFn: getSession });
       await navigate("/courses", { replace: true });
     },
