@@ -4,6 +4,7 @@ import { Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
 
 import { getSession, logout, type User } from "../api/auth";
 import { ApiProblem } from "../api/client";
+import "./AppShell.css";
 
 export interface AppOutletContext {
   user: User;
@@ -40,9 +41,13 @@ export function AppShell({ user }: { user: User }) {
   });
 
   return (
-    <div style={styles.shell}>
+    <div className="app-shell" style={styles.shell}>
       <SessionExpiryWatcher />
-      <aside style={styles.navigation} aria-label="主导航">
+      <aside
+        className="app-navigation"
+        style={styles.navigation}
+        aria-label="主导航"
+      >
         <strong style={styles.brand}>教学工作台</strong>
         <nav style={styles.navLinks}>
           <NavLink to="/courses">课程</NavLink>
@@ -66,10 +71,15 @@ export function AppShell({ user }: { user: User }) {
             退出登录
           </button>
         </header>
+        {logoutMutation.isError && <p role="alert">退出失败，请稍后重试。</p>}
         <Outlet context={{ user } satisfies AppOutletContext} />
       </main>
 
-      <aside style={styles.context} aria-label="上下文面板">
+      <aside
+        className="app-context"
+        style={styles.context}
+        aria-label="上下文面板"
+      >
         <h2 style={styles.compactHeading}>当前工作</h2>
         <p style={styles.muted}>选择课程以查看资料和后续任务。</p>
       </aside>
@@ -119,8 +129,6 @@ function SessionExpiryWatcher() {
 const border = "1px solid #dbe2ea";
 const styles: Record<string, CSSProperties> = {
   shell: {
-    display: "grid",
-    gridTemplateColumns: "13rem minmax(0, 1fr) 18rem",
     minHeight: "100vh",
     color: "#172033",
     background: "#f5f7fa",

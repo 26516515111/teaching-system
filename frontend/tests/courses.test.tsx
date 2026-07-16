@@ -1,4 +1,13 @@
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -72,6 +81,21 @@ describe("course workspace", () => {
       ),
     );
     expect(await screen.findByText("invite-code-123456")).toBeVisible();
+  });
+
+  it("closes a course dialog on cancel and restores trigger focus", async () => {
+    const user = userEvent.setup();
+    renderApp({ user: teacherUser(), courses: [] });
+    const trigger = await screen.findByRole("button", { name: "创建课程" });
+
+    await user.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "创建课程" });
+    expect(screen.getByLabelText("课程名称")).toHaveFocus();
+
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+
+    await waitFor(() => expect(dialog).not.toHaveAttribute("open"));
+    expect(trigger).toHaveFocus();
   });
 
   it("joins a course with the invite code entered by a student", async () => {
@@ -163,6 +187,7 @@ describe("course workspace", () => {
       expect(call?.[1]?.body).toBeInstanceOf(FormData);
       expect(new Headers(call?.[1]?.headers).has("Content-Type")).toBe(false);
     });
+    expect(await screen.findByText("lesson.md")).toBeVisible();
   });
 
   it("deletes a document with CSRF protection", async () => {
@@ -199,6 +224,63 @@ describe("course workspace", () => {
     expect(new Headers(deleteCall?.[1]?.headers).get("X-CSRF-Token")).toBe(
       "csrf-123",
     );
+    await waitFor(() =>
+      expect(screen.queryByText("第一章.md")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("polls non-terminal documents until they become ready and then stops", async () => {
+    vi.useFakeTimers();
+    const pendingDocument = { ...document, state: "pending" as const };
+    const readyDocument = { ...document, state: "ready" as const };
+    const { fetchMock } = renderApp({
+      user: teacherUser(),
+      courses: [course],
+      course,
+      documentSnapshots: [[pendingDocument], [readyDocument]],
+      initialEntries: [`/courses/${course.id}`],
+    });
+
+    await vi.waitFor(() => {
+      expect(screen.getByText("等待处理")).toBeVisible();
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(screen.getByText("已就绪")).toBeVisible();
+    const requestsAfterReady = fetchMock.mock.calls.filter(
+      ([url, init]) =>
+        url === `/api/courses/${course.id}/documents` &&
+        (init?.method ?? "GET") === "GET",
+    ).length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(
+      fetchMock.mock.calls.filter(
+        ([url, init]) =>
+          url === `/api/courses/${course.id}/documents` &&
+          (init?.method ?? "GET") === "GET",
+      ),
+    ).toHaveLength(requestsAfterReady);
+    vi.useRealTimers();
+  });
+
+  it("uses responsive classes and a narrow-screen shell layout", async () => {
+    renderApp({ user: teacherUser(), courses: [] });
+
+    expect(await screen.findByLabelText("主导航")).toHaveClass(
+      "app-navigation",
+    );
+    expect(screen.getByLabelText("上下文面板")).toHaveClass("app-context");
+    const css = readFileSync(
+      resolve(process.cwd(), "src/app/AppShell.css"),
+      "utf8",
+    );
+    expect(css).toMatch(/@media\s*\(max-width:/);
+    expect(css).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/);
   });
 
   it("shows a clear not-found page when a course does not exist", async () => {

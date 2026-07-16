@@ -76,4 +76,17 @@ describe("authentication", () => {
       }),
     );
   });
+
+  it("shows a safe error and restores logout after the request fails", async () => {
+    const user = userEvent.setup();
+    renderApp({ user: studentUser(), logoutStatus: 403 });
+
+    const logout = await screen.findByRole("button", { name: "退出登录" });
+    await user.click(logout);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "退出失败，请稍后重试。",
+    );
+    expect(logout).toBeEnabled();
+  });
 });

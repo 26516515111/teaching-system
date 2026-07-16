@@ -12,12 +12,14 @@ import { createQueryClient } from "../src/app/queryClient";
 
 interface RenderAppOptions {
   user?: User | null;
+  logoutStatus?: number;
   courses?: Course[];
   coursesStatus?: number;
   joinStatus?: number;
   course?: Course;
   courseStatus?: number;
   documents?: CourseDocument[];
+  documentSnapshots?: CourseDocument[][];
   documentsStatus?: number;
   initialEntries?: string[];
 }
@@ -56,15 +58,19 @@ export function studentUser(overrides: Partial<User> = {}): User {
 
 export function renderApp({
   user = teacherUser(),
+  logoutStatus = 204,
   courses = [],
   coursesStatus = 200,
   joinStatus = 201,
   course,
   courseStatus = 200,
   documents = [],
+  documentSnapshots,
   documentsStatus = 200,
   initialEntries = ["/courses"],
 }: RenderAppOptions = {}) {
+  let currentDocuments = [...documents];
+  let documentListRequests = 0;
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -83,6 +89,7 @@ export function renderApp({
         return jsonResponse(user ?? studentUser(), 201);
       }
       if (url === "/api/auth/logout" && method === "POST") {
+        if (logoutStatus !== 204) return problemResponse(logoutStatus);
         return new Response(null, { status: 204 });
       }
       if (url === "/api/courses" && method === "GET") {
@@ -124,20 +131,47 @@ export function renderApp({
         method === "GET"
       ) {
         if (documentsStatus !== 200) return problemResponse(documentsStatus);
-        return jsonResponse(documents);
+        if (documentSnapshots?.length) {
+          currentDocuments = [
+            ...documentSnapshots[
+              Math.min(documentListRequests, documentSnapshots.length - 1)
+            ],
+          ];
+        }
+        documentListRequests += 1;
+        return jsonResponse(currentDocuments);
       }
       if (
         course &&
         url === `/api/courses/${course.id}/documents` &&
         method === "POST"
       ) {
-        return jsonResponse(documents[0], 201);
+        const body = init?.body as FormData;
+        const file = body.get("file") as File;
+        const uploaded: CourseDocument = {
+          id: `uploaded-${currentDocuments.length + 1}`,
+          course_id: course.id,
+          uploader_id: user?.id ?? teacherUser().id,
+          original_filename: file.name,
+          mime_type: file.type,
+          content_hash: `hash-${currentDocuments.length + 1}`,
+          state: "pending",
+          error_summary: null,
+          created_at: "2026-07-15T09:00:00Z",
+          updated_at: "2026-07-15T09:00:00Z",
+        };
+        currentDocuments.push(uploaded);
+        return jsonResponse(uploaded, 201);
       }
       if (
         course &&
         url.startsWith(`/api/courses/${course.id}/documents/`) &&
         method === "DELETE"
       ) {
+        const documentId = url.slice(url.lastIndexOf("/") + 1);
+        currentDocuments = currentDocuments.filter(
+          (item) => item.id !== documentId,
+        );
         return new Response(null, { status: 204 });
       }
 
@@ -180,6 +214,20 @@ function problemResponse(status: number) {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+if (!HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function showModal() {
+    this.setAttribute("open", "");
+  };
+}
+
+if (!HTMLDialogElement.prototype.close) {
+  HTMLDialogElement.prototype.close = function close() {
+    this.removeAttribute("open");
+    this.dispatchEvent(new Event("close"));
+  };
+}

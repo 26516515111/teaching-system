@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 
 import {
@@ -17,6 +17,8 @@ export function CourseListPage() {
   const [dialog, setDialog] = useState<"create" | "join" | "invite" | null>(
     null,
   );
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const dialogTriggerRef = useRef<HTMLButtonElement>(null);
   const courses = useQuery({ queryKey: ["courses"], queryFn: listCourses });
   const createMutation = useMutation({
     mutationFn: createCourse,
@@ -32,6 +34,25 @@ export function CourseListPage() {
       await client.invalidateQueries({ queryKey: ["courses"] });
     },
   });
+
+  useEffect(() => {
+    if (!dialog) return;
+    const element = dialogRef.current;
+    if (!element) return;
+    if (!element.open) element.showModal();
+    element.querySelector<HTMLElement>("input, button")?.focus();
+  }, [dialog]);
+
+  function closeDialog() {
+    if (dialogRef.current?.open) dialogRef.current.close();
+    setDialog(null);
+    dialogTriggerRef.current?.focus();
+  }
+
+  function cancelDialog(event: React.SyntheticEvent<HTMLDialogElement>) {
+    event.preventDefault();
+    closeDialog();
+  }
 
   function submitCourse(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,6 +78,7 @@ export function CourseListPage() {
         </div>
         {user.role === "teacher" ? (
           <button
+            ref={dialogTriggerRef}
             type="button"
             onClick={() => {
               createMutation.reset();
@@ -66,7 +88,11 @@ export function CourseListPage() {
             创建课程
           </button>
         ) : (
-          <button type="button" onClick={() => setDialog("join")}>
+          <button
+            ref={dialogTriggerRef}
+            type="button"
+            onClick={() => setDialog("join")}
+          >
             加入课程
           </button>
         )}
@@ -89,14 +115,18 @@ export function CourseListPage() {
       </ul>
 
       {dialog === "create" && (
-        <dialog open aria-labelledby="create-course-title">
+        <dialog
+          ref={dialogRef}
+          aria-labelledby="create-course-title"
+          onCancel={cancelDialog}
+        >
           <h2 id="create-course-title">创建课程</h2>
           <form onSubmit={submitCourse}>
             <LabeledInput id="course-name" name="name" label="课程名称" />
             <LabeledInput id="course-subject" name="subject" label="学科" />
             <LabeledInput id="course-grade" name="grade" label="年级" />
             <Problem error={createMutation.error} />
-            <button type="button" onClick={() => setDialog(null)}>
+            <button type="button" onClick={closeDialog}>
               取消
             </button>{" "}
             <button type="submit" disabled={createMutation.isPending}>
@@ -107,7 +137,11 @@ export function CourseListPage() {
       )}
 
       {dialog === "join" && (
-        <dialog open aria-labelledby="join-course-title">
+        <dialog
+          ref={dialogRef}
+          aria-labelledby="join-course-title"
+          onCancel={cancelDialog}
+        >
           <h2 id="join-course-title">加入课程</h2>
           <form onSubmit={submitInvite}>
             <LabeledInput
@@ -117,7 +151,7 @@ export function CourseListPage() {
               minLength={16}
             />
             <Problem error={joinMutation.error} />
-            <button type="button" onClick={() => setDialog(null)}>
+            <button type="button" onClick={closeDialog}>
               取消
             </button>{" "}
             <button type="submit" disabled={joinMutation.isPending}>
@@ -128,7 +162,11 @@ export function CourseListPage() {
       )}
 
       {dialog === "invite" && createMutation.data && (
-        <dialog open aria-labelledby="course-invite-title">
+        <dialog
+          ref={dialogRef}
+          aria-labelledby="course-invite-title"
+          onCancel={cancelDialog}
+        >
           <h2 id="course-invite-title">保存课程邀请码</h2>
           <p>邀请码只在创建成功后返回，请现在交给需要加入课程的学生。</p>
           <p>
@@ -138,7 +176,7 @@ export function CourseListPage() {
             type="button"
             onClick={() => {
               createMutation.reset();
-              setDialog(null);
+              closeDialog();
             }}
           >
             已保存

@@ -1,0 +1,27 @@
+.app-shell {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr) 18rem;
+}
+
+.app-shell > main {
+  min-width: 0;
+}
+
+@media (max-width: 48rem) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-navigation,
+  .app-context {
+    border: 0 !important;
+  }
+
+  .app-navigation {
+    border-bottom: 1px solid #dbe2ea !important;
+  }
+
+  .app-context {
+    border-top: 1px solid #dbe2ea !important;
+  }
+}

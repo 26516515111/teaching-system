@@ -21,6 +21,13 @@ export function DocumentPanel({
   const documents = useQuery({
     queryKey,
     queryFn: () => listDocuments(courseId),
+    refetchInterval: (query) =>
+      query.state.data?.some(
+        (document) =>
+          document.state === "pending" || document.state === "processing",
+      )
+        ? 1_000
+        : false,
   });
   const upload = useMutation({
     mutationFn: (file: File) => uploadDocument(courseId, file),
