@@ -114,6 +114,42 @@ def test_quality_check_is_pure_and_checks_all_three_contracts() -> None:
     assert content.model_dump() == before
 
 
+@pytest.mark.parametrize("invalid_sequence", ["reordered", "duplicate_undercovered"])
+def test_quality_rejects_invalid_lesson_slide_sequence(invalid_sequence: str) -> None:
+    content = teacher_content()
+    first_section = content.lesson.sections[0]
+    first_slide = content.slides[0]
+    second_heading = (
+        "Guided practice" if invalid_sequence == "reordered" else first_section.heading
+    )
+    second_section = LessonSection(
+        heading=second_heading,
+        body="Students solve a second example.",
+        objectives=list(first_section.objectives),
+        citations=list(first_section.citations),
+    )
+    second_slide = Slide(
+        title="Second example",
+        bullets=["Apply F = ma"],
+        speaker_notes="Prompt students before revealing the answer.",
+        lesson_section=second_heading,
+        citations=list(first_slide.citations),
+    )
+    slides = (
+        [second_slide, first_slide]
+        if invalid_sequence == "reordered"
+        else [first_slide]
+    )
+    invalid = content.model_copy(
+        update={
+            "lesson": LessonPlan(sections=[first_section, second_section]),
+            "slides": slides,
+        }
+    )
+
+    assert not quality_check(invalid).lesson_slide_consistent
+
+
 @pytest.mark.asyncio
 async def test_approved_unified_version_awaits_async_boundaries() -> None:
     calls: list[str] = []

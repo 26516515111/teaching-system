@@ -70,8 +70,8 @@ def quality_check(content: TeacherMaterialContent) -> QualityReport:
         for section in content.lesson.sections
         for citation in section.citations
     } | {citation for slide in content.slides for citation in slide.citations}
-    lesson_headings = {section.heading for section in content.lesson.sections}
-    slide_headings = {slide.lesson_section for slide in content.slides}
+    lesson_headings = [section.heading for section in content.lesson.sections]
+    slide_headings = [slide.lesson_section for slide in content.slides]
     return QualityReport(
         objectives_covered=set(content.objectives) <= covered,
         citations_resolve=bool(referenced) and referenced <= citation_ids,
