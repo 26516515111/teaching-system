@@ -266,6 +266,18 @@ def student_input(*, task_id: UUID | None = None) -> dict[str, object]:
     }
 
 
+def teacher_input(*, task_id: UUID | None = None) -> dict[str, object]:
+    """Build checkpoint-safe input for the teacher preparation graph."""
+
+    return {
+        "task_id": str(task_id or uuid4()),
+        "topic": "Newton's second law",
+        "source_sections": [
+            {"heading": "Core idea", "body": "Force equals mass times acceleration."}
+        ],
+    }
+
+
 def scored_attempt(
     error_rate: float,
     *,
