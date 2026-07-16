@@ -16,6 +16,7 @@ from teaching_learning.workflows.content_models import (
     LessonSection,
     Slide,
     TeacherMaterialContent,
+    prepare_teacher_section_text,
 )
 from teaching_learning.workflows.student_state import ApprovalDecisionEnvelope
 from teaching_learning.workflows.teacher_state import TeacherPreparationState
@@ -89,25 +90,24 @@ async def generate_teacher_content(
 
     objective = f"Explain {state['topic']}"
     citation_id = "course-material"
-    sections = [
-        LessonSection(
-            heading=item["heading"],
-            body=item["body"],
-            objectives=[objective],
-            citations=[citation_id],
-        )
+    prepared_sections = [
+        (item["heading"], prepare_teacher_section_text(item["body"]))
         for item in state["source_sections"]
     ]
     feedback = state.get("rejection_feedback")
     if feedback:
-        sections.append(
-            LessonSection(
-                heading="Requested revision",
-                body=feedback,
-                objectives=[objective],
-                citations=[citation_id],
-            )
+        prepared_sections.append(
+            ("Requested revision", prepare_teacher_section_text(feedback))
         )
+    sections = [
+        LessonSection(
+            heading=heading,
+            body=prepared_text[0],
+            objectives=[objective],
+            citations=[citation_id],
+        )
+        for heading, prepared_text in prepared_sections
+    ]
     return TeacherMaterialContent(
         audience="teacher",
         title=state["topic"],
@@ -115,13 +115,13 @@ async def generate_teacher_content(
         lesson=LessonPlan(sections=sections),
         slides=[
             Slide(
-                title=section.heading,
-                bullets=[section.body],
-                speaker_notes=f"Guide the class through {section.heading}.",
-                lesson_section=section.heading,
-                citations=list(section.citations),
+                title=heading,
+                bullets=prepared_text[1],
+                speaker_notes=prepared_text[2],
+                lesson_section=heading,
+                citations=[citation_id],
             )
-            for section in sections
+            for heading, prepared_text in prepared_sections
         ],
         citations=[
             CitationRef(

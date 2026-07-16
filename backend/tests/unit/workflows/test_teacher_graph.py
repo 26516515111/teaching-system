@@ -18,7 +18,10 @@ from teaching_learning.workflows.content_models import (
     TeacherMaterialContent,
 )
 from teaching_learning.workflows.teacher_graph import build_teacher_preparation_graph
-from teaching_learning.workflows.teacher_nodes import quality_check
+from teaching_learning.workflows.teacher_nodes import (
+    generate_teacher_content,
+    quality_check,
+)
 from tests.factories import approval_event, teacher_input, thread_config
 from tests.workflow_helpers import FakeTeacherMaterialPersistence
 
@@ -91,6 +94,43 @@ def test_legacy_teacher_sections_are_upgraded_to_unified_content() -> None:
     assert content.slides[0].speaker_notes
     assert content.citations
     assert "sections" not in content.model_dump()
+
+
+@pytest.mark.parametrize("body_length", [2001, 99_999])
+@pytest.mark.asyncio
+async def test_long_legacy_and_generated_sections_share_safe_slide_text(
+    body_length: int,
+) -> None:
+    body = "x" * body_length
+    legacy = TeacherMaterialContent(
+        audience="teacher",
+        title="Long legacy plan",
+        sections=[ContentSection(heading="Plan", body=body)],
+    )
+    generated = await generate_teacher_content(
+        {
+            "task_id": str(uuid4()),
+            "topic": "Long generated plan",
+            "source_sections": [{"heading": "Plan", "body": body}],
+        }
+    )
+
+    legacy_slide = legacy.slides[0]
+    generated_slide = generated.slides[0]
+    assert legacy_slide.bullets == generated_slide.bullets
+    assert legacy_slide.speaker_notes == generated_slide.speaker_notes
+    assert len(legacy_slide.bullets) <= 20
+    assert all(len(bullet) <= 2000 for bullet in legacy_slide.bullets)
+    assert len(legacy_slide.speaker_notes) <= 10_000
+    assert len(legacy.lesson.sections[0].body) <= 20_000
+    if body_length == 2001:
+        assert "".join(legacy_slide.bullets) == body
+        assert legacy_slide.speaker_notes == body
+    else:
+        assert "truncated" in legacy.lesson.sections[0].body
+        assert "truncated" in legacy_slide.bullets[-1]
+        assert str(body_length) in legacy_slide.bullets[-1]
+        assert "truncated" in legacy_slide.speaker_notes
 
 
 def test_teacher_content_rejects_unbounded_nested_text() -> None:
