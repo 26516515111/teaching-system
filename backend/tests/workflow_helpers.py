@@ -26,7 +26,7 @@ class FakeStudentReviewPersistence:
     def __init__(self) -> None:
         self.versions: list[SavedStudentVersion] = []
 
-    def create_version(
+    async def create_version(
         self,
         *,
         task_id: UUID,

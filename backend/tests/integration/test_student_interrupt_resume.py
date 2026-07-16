@@ -8,15 +8,17 @@ from tests.factories import scored_attempt, student_input, thread_config
 from tests.workflow_helpers import FakeStudentReviewPersistence
 
 
-def test_same_thread_resumes_from_answer_checkpoint_with_new_graph_instance() -> None:
+async def test_same_thread_resumes_from_answer_checkpoint_with_new_graph_instance() -> (
+    None
+):
     saver = InMemorySaver()
     persistence = FakeStudentReviewPersistence()
     config = thread_config("checkpoint-student")
     first_graph = build_student_review_graph(persistence, checkpointer=saver)
-    waiting = first_graph.invoke(student_input(), config=config)
+    waiting = await first_graph.ainvoke(student_input(), config=config)
 
     resumed_graph = build_student_review_graph(persistence, checkpointer=saver)
-    result = resumed_graph.invoke(
+    result = await resumed_graph.ainvoke(
         Command(
             resume=scored_attempt(
                 0.2,

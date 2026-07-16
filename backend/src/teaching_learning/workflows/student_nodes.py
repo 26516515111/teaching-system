@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -25,7 +25,7 @@ from teaching_learning.workflows.student_state import (
 class StudentReviewPersistence(Protocol):
     """Task 10 port; the SQLAlchemy adapter is intentionally deferred."""
 
-    def create_version(
+    async def create_version(
         self,
         *,
         task_id: UUID,
@@ -37,10 +37,12 @@ class StudentReviewPersistence(Protocol):
     ) -> UUID: ...
 
 
-StudentContentGenerator = Callable[[StudentReviewState], StudentReviewContent]
+StudentContentGenerator = Callable[
+    [StudentReviewState], Awaitable[StudentReviewContent]
+]
 
 
-def generate_student_content(state: StudentReviewState) -> StudentReviewContent:
+async def generate_student_content(state: StudentReviewState) -> StudentReviewContent:
     """Create deterministic structured review content from checkpoint data."""
 
     sections = [
@@ -65,11 +67,11 @@ def generate_student_content(state: StudentReviewState) -> StudentReviewContent:
 def make_generate_node(
     persistence: StudentReviewPersistence,
     generator: StudentContentGenerator,
-) -> Callable[[StudentReviewState], StudentReviewState]:
-    def generate(state: StudentReviewState) -> StudentReviewState:
+) -> Callable[[StudentReviewState], Awaitable[StudentReviewState]]:
+    async def generate(state: StudentReviewState) -> StudentReviewState:
         parent = state.get("version_id")
-        content = generator(state)
-        version_id = persistence.create_version(
+        content = await generator(state)
+        version_id = await persistence.create_version(
             task_id=UUID(state["task_id"]),
             parent_version_id=UUID(parent) if parent is not None else None,
             content_type=ContentType.STUDENT_REVIEW,
