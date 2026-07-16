@@ -1,0 +1,319 @@
+"""Deterministic artifact rendering and persistence contracts."""
+
+from __future__ import annotations
+
+from io import BytesIO
+from uuid import UUID, uuid4
+
+import pytest
+from docx import Document
+from pptx import Presentation
+from pypdf import PdfReader
+from sqlalchemy.exc import IntegrityError
+
+from teaching_learning.artifacts.docx import DocxRenderer
+from teaching_learning.artifacts.markdown import MarkdownRenderer
+from teaching_learning.artifacts.models import Artifact, ArtifactFormat
+from teaching_learning.artifacts.pdf import WeasyPrintRenderer
+from teaching_learning.artifacts.pptx import PptxRenderer
+from teaching_learning.artifacts.service import (
+    ApprovedContent,
+    ArtifactService,
+    CitationResolutionError,
+    SqlAlchemyArtifactRepository,
+)
+from teaching_learning.identity.models import UserRole
+from teaching_learning.providers.storage import LocalObjectStorage
+from teaching_learning.workflows.content_models import VersionedContent
+
+VERSION_ID = UUID("12345678-1234-5678-1234-567812345678")
+
+
+def student_content() -> VersionedContent:
+    return VersionedContent.model_validate(
+        {
+            "content_type": "student_review",
+            "content": {
+                "audience": "student",
+                "title": "Newton Laws",
+                "sections": [{"heading": "Core idea", "body": "Force changes motion."}],
+            },
+        }
+    )
+
+
+def teacher_content(*, citation_id: str = "source-1") -> VersionedContent:
+    return VersionedContent.model_validate(
+        {
+            "content_type": "teacher_material",
+            "content": {
+                "audience": "teacher",
+                "title": "Newton Laws",
+                "objectives": ["Explain force"],
+                "lesson": {
+                    "sections": [
+                        {
+                            "heading": "Lesson first",
+                            "body": "Teach force before acceleration.",
+                            "objectives": ["Explain force"],
+                            "citations": [citation_id],
+                        },
+                        {
+                            "heading": "Lesson second",
+                            "body": "Then connect force and motion.",
+                            "objectives": ["Connect ideas"],
+                            "citations": [citation_id],
+                        },
+                    ]
+                },
+                "slides": [
+                    {
+                        "title": "Slide first",
+                        "bullets": ["Force changes motion"],
+                        "speaker_notes": "Say the first note.",
+                        "lesson_section": "Lesson first",
+                        "citations": [citation_id],
+                    },
+                    {
+                        "title": "Slide second",
+                        "bullets": ["F equals m a"],
+                        "speaker_notes": "Say the second note.",
+                        "lesson_section": "Lesson second",
+                        "citations": [citation_id],
+                    },
+                ],
+                "citations": [
+                    {"id": "source-1", "source": "Physics text", "locator": "p. 7"}
+                ],
+            },
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("renderer", "parser_text"),
+    [
+        (MarkdownRenderer(), lambda data: data.decode("utf-8")),
+        (
+            WeasyPrintRenderer(),
+            lambda data: "\n".join(
+                page.extract_text() or "" for page in PdfReader(BytesIO(data)).pages
+            ),
+        ),
+        (
+            DocxRenderer(),
+            lambda data: "\n".join(
+                paragraph.text for paragraph in Document(BytesIO(data)).paragraphs
+            ),
+        ),
+        (
+            PptxRenderer(),
+            lambda data: "\n".join(
+                shape.text
+                for slide in Presentation(BytesIO(data)).slides
+                for shape in slide.shapes
+                if hasattr(shape, "text")
+            ),
+        ),
+    ],
+)
+def test_renderers_repeat_exact_bytes_and_include_traceable_content(
+    renderer: object, parser_text: object
+) -> None:
+    approved = ApprovedContent.from_version(VERSION_ID, teacher_content())
+    first = renderer.render(approved)  # type: ignore[attr-defined]
+    second = renderer.render(approved)  # type: ignore[attr-defined]
+    text = parser_text(first)  # type: ignore[operator]
+
+    assert first == second
+    for sentinel in (
+        str(VERSION_ID),
+        "Newton Laws",
+        "Lesson first",
+        "Teach force before acceleration.",
+        "Physics text",
+        "p. 7",
+    ):
+        assert sentinel in text
+
+
+def test_teacher_output_preserves_lesson_slide_and_note_order() -> None:
+    approved = ApprovedContent.from_version(VERSION_ID, teacher_content())
+    markdown = MarkdownRenderer().render(approved).decode()
+    slides = Presentation(BytesIO(PptxRenderer().render(approved)))
+    slide_text = [
+        "\n".join(shape.text for shape in slide.shapes if hasattr(shape, "text"))
+        for slide in slides.slides
+    ]
+    notes = [slide.notes_slide.notes_text_frame.text for slide in slides.slides]
+
+    assert markdown.index("Lesson first") < markdown.index("Lesson second")
+    assert markdown.index("Slide first") < markdown.index("Slide second")
+    assert [text.splitlines()[0] for text in slide_text[1:3]] == [
+        "Slide first",
+        "Slide second",
+    ]
+    assert "Say the first note." in notes[1]
+    assert "Say the second note." in notes[2]
+
+
+def test_unresolved_teacher_citation_fails_closed() -> None:
+    with pytest.raises(CitationResolutionError, match="unresolved_citation"):
+        ApprovedContent.from_version(VERSION_ID, teacher_content(citation_id="missing"))
+
+
+class FakeRepository:
+    def __init__(self, approved: ApprovedContent) -> None:
+        self.approved = approved
+        self.artifacts: dict[tuple[UUID, ArtifactFormat], Artifact] = {}
+        self.fail_save_for: ArtifactFormat | None = None
+
+    async def get_approved_content(
+        self, source_version_id: UUID, actor_id: UUID
+    ) -> ApprovedContent | None:
+        if source_version_id != self.approved.source_version_id:
+            return None
+        return self.approved
+
+    async def find_artifact(
+        self, source_version_id: UUID, artifact_format: ArtifactFormat
+    ) -> Artifact | None:
+        return self.artifacts.get((source_version_id, artifact_format))
+
+    async def save_artifact(self, artifact: Artifact) -> Artifact:
+        if artifact.format is self.fail_save_for:
+            raise RuntimeError("database unavailable")
+        self.artifacts[(artifact.source_version_id, artifact.format)] = artifact
+        return artifact
+
+
+@pytest.mark.asyncio
+async def test_service_maps_role_formats_and_is_idempotent(tmp_path: object) -> None:
+    actor_id = uuid4()
+    approved = ApprovedContent.from_version(
+        VERSION_ID, teacher_content(), owner_role=UserRole.TEACHER
+    )
+    repository = FakeRepository(approved)
+    service = ArtifactService(repository, LocalObjectStorage(tmp_path))  # type: ignore[arg-type]
+
+    first = await service.render_approved(VERSION_ID, actor_id)
+    second = await service.render_approved(VERSION_ID, actor_id)
+
+    assert [item.format for item in first] == [
+        ArtifactFormat.DOCX,
+        ArtifactFormat.PPTX,
+    ]
+    assert [item.id for item in second] == [item.id for item in first]
+    assert all(item.source_version_id == VERSION_ID for item in first)
+
+
+@pytest.mark.asyncio
+async def test_failed_format_can_retry_without_rewriting_success(
+    tmp_path: object,
+) -> None:
+    actor_id = uuid4()
+    approved = ApprovedContent.from_version(
+        VERSION_ID, student_content(), owner_role=UserRole.STUDENT
+    )
+    repository = FakeRepository(approved)
+    repository.fail_save_for = ArtifactFormat.PDF
+    service = ArtifactService(repository, LocalObjectStorage(tmp_path))  # type: ignore[arg-type]
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        await service.render_approved(VERSION_ID, actor_id)
+    markdown = repository.artifacts[(VERSION_ID, ArtifactFormat.MARKDOWN)]
+    repository.fail_save_for = None
+    retried = await service.render_approved(VERSION_ID, actor_id)
+
+    assert [item.format for item in retried] == [
+        ArtifactFormat.MARKDOWN,
+        ArtifactFormat.PDF,
+    ]
+    assert retried[0].id == markdown.id
+    assert LocalObjectStorage(tmp_path).exists(retried[1].storage_key)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_database_failure_compensates_new_storage_object(
+    tmp_path: object,
+) -> None:
+    approved = ApprovedContent.from_version(VERSION_ID, student_content())
+    repository = FakeRepository(approved)
+    repository.fail_save_for = ArtifactFormat.MARKDOWN
+    storage = LocalObjectStorage(tmp_path)  # type: ignore[arg-type]
+    service = ArtifactService(repository, storage)
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        await service.render_approved(VERSION_ID, uuid4())
+
+    assert not any(tmp_path.rglob("*.*"))  # type: ignore[union-attr]
+
+
+class CapturingSession:
+    def __init__(self) -> None:
+        self.statement = ""
+
+    async def scalar(self, statement: object) -> None:
+        self.statement = str(statement)
+
+
+@pytest.mark.asyncio
+async def test_download_query_binds_owner_role_and_exact_approved_reviewer() -> None:
+    session = CapturingSession()
+    repository = SqlAlchemyArtifactRepository(session)  # type: ignore[arg-type]
+
+    assert await repository.get_downloadable_artifact(uuid4(), uuid4()) is None
+    normalized = " ".join(session.statement.split())
+
+    assert "users.role = tasks.owner_role" in normalized
+    assert "approvals.reviewer_id" in normalized
+    assert "approvals.decision" in normalized
+    assert "artifacts.id" in normalized
+
+
+class RacingSession:
+    def __init__(self, winner: Artifact) -> None:
+        self.winner = winner
+        self.rolled_back = False
+
+    def add(self, artifact: Artifact) -> None:
+        del artifact
+
+    async def commit(self) -> None:
+        raise IntegrityError("INSERT artifacts", {}, RuntimeError("duplicate"))
+
+    async def rollback(self) -> None:
+        self.rolled_back = True
+
+    async def scalar(self, statement: object) -> Artifact:
+        del statement
+        return self.winner
+
+
+@pytest.mark.asyncio
+async def test_repository_recovers_concurrent_same_format_winner() -> None:
+    winner = Artifact(
+        id=uuid4(),
+        source_version_id=VERSION_ID,
+        format=ArtifactFormat.MARKDOWN,
+        storage_key="objects/aa/" + "a" * 64 + ".md",
+        sha256="a" * 64,
+        mime_type="text/markdown; charset=utf-8",
+        size_bytes=1,
+    )
+    session = RacingSession(winner)
+    repository = SqlAlchemyArtifactRepository(session)  # type: ignore[arg-type]
+    candidate = Artifact(
+        id=uuid4(),
+        source_version_id=VERSION_ID,
+        format=ArtifactFormat.MARKDOWN,
+        storage_key=winner.storage_key,
+        sha256=winner.sha256,
+        mime_type=winner.mime_type,
+        size_bytes=winner.size_bytes,
+    )
+
+    persisted = await repository.save_artifact(candidate)
+
+    assert persisted.id == winner.id
+    assert session.rolled_back
