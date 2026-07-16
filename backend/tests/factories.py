@@ -252,3 +252,60 @@ def valid_research_state() -> dict[str, object]:
             )
         ]
     }
+
+
+def student_input(*, task_id: UUID | None = None) -> dict[str, object]:
+    """Build checkpoint-safe input for the student review graph."""
+
+    return {
+        "task_id": str(task_id or uuid4()),
+        "learning_goal": "Understand Newton's second law",
+        "source_sections": [
+            {"heading": "Core idea", "body": "Force equals mass times acceleration."}
+        ],
+    }
+
+
+def scored_attempt(
+    error_rate: float,
+    *,
+    event_id: UUID | None = None,
+    task_id: str,
+    version_id: str,
+) -> dict[str, object]:
+    """Build a server-owned scoring resume envelope."""
+
+    return {
+        "kind": "attempt_scored",
+        "event_id": str(event_id or uuid4()),
+        "task_id": task_id,
+        "version_id": version_id,
+        "error_rate": error_rate,
+        "evidence": {"incorrect": ["vectors"], "source": "server_scoring"},
+    }
+
+
+def approval_event(
+    decision: str,
+    *,
+    event_id: UUID | None = None,
+    task_id: str,
+    version_id: str,
+    feedback: str | None = None,
+) -> dict[str, object]:
+    """Build a persisted approval resume envelope."""
+
+    payload: dict[str, object] = {
+        "kind": "approval_decision",
+        "event_id": str(event_id or uuid4()),
+        "task_id": task_id,
+        "version_id": version_id,
+        "decision": decision,
+    }
+    if feedback is not None:
+        payload["feedback"] = feedback
+    return payload
+
+
+def thread_config(thread_id: str) -> dict[str, dict[str, str]]:
+    return {"configurable": {"thread_id": thread_id}}
