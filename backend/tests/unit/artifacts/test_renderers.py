@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+from importlib.metadata import PackageNotFoundError, version
 from io import BytesIO
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -28,6 +30,40 @@ from teaching_learning.providers.storage import LocalObjectStorage
 from teaching_learning.workflows.content_models import VersionedContent
 
 VERSION_ID = UUID("12345678-1234-5678-1234-567812345678")
+
+
+def test_weasyprint_python_constraints_match_verified_environment() -> None:
+    expected = {
+        "Brotli": "1.2.0",
+        "cffi": "2.1.0",
+        "cssselect2": "0.9.0",
+        "fonttools": "4.63.0",
+        "Pillow": "12.3.0",
+        "pydyf": "0.11.0",
+        "Pyphen": "0.17.2",
+        "tinycss2": "1.5.1",
+        "tinyhtml5": "2.1.0",
+        "weasyprint": "66.0",
+        "webencodings": "0.5.1",
+        "zopfli": "0.4.3",
+    }
+    constraints = (Path(__file__).parents[3] / "constraints.txt").read_text(
+        encoding="utf-8"
+    )
+    locked = {
+        package.casefold(): locked_version
+        for line in constraints.splitlines()
+        if "==" in line
+        for package, locked_version in [line.split("==", maxsplit=1)]
+    }
+
+    for package, expected_version in expected.items():
+        assert locked.get(package.casefold()) == expected_version
+        try:
+            installed_version = version(package)
+        except PackageNotFoundError:
+            installed_version = "missing"
+        assert installed_version == expected_version
 
 
 def student_content() -> VersionedContent:
