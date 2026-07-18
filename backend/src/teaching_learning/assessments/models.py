@@ -48,7 +48,8 @@ class Task(UUIDTimestampMixin, Base):
     __tablename__ = "tasks"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('draft', 'waiting_answer', 'waiting_approval', 'completed')",
+            "status IN ('draft', 'queued', 'running', 'waiting_answer', "
+            "'waiting_approval', 'completed', 'failed', 'needs_attention')",
             name="ck_tasks_known_status",
         ),
         ForeignKeyConstraint(
@@ -70,6 +71,9 @@ class Task(UUIDTimestampMixin, Base):
     student_id: Mapped[UUID | None] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
     )
+    course_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("courses.id", ondelete="RESTRICT"), nullable=True
+    )
     owner_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
@@ -84,6 +88,14 @@ class Task(UUIDTimestampMixin, Base):
     )
     version_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
+    task_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    thread_id: Mapped[str | None] = mapped_column(
+        String(100), nullable=True, unique=True
+    )
+    input_snapshot: Mapped[dict[str, object] | None] = mapped_column(
+        JSONB, nullable=True
+    )
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     student: Mapped[User | None] = relationship(foreign_keys=[student_id])
     owner: Mapped[User] = relationship(foreign_keys=[owner_id])

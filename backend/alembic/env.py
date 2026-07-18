@@ -15,6 +15,7 @@ import teaching_learning.assessments.models  # noqa: F401
 import teaching_learning.courses.models  # noqa: F401
 import teaching_learning.identity.models  # noqa: F401
 import teaching_learning.knowledge.models  # noqa: F401
+import teaching_learning.tasks.models  # noqa: F401
 from teaching_learning.db import Base
 
 config = context.config

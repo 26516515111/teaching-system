@@ -4,7 +4,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from typing import cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select, text
@@ -220,7 +220,9 @@ async def get_approval(
 
 
 def _build_outbox(approval: Approval) -> ResumeOutboxEvent:
+    event_id = uuid4()
     return ResumeOutboxEvent(
+        id=event_id,
         approval_id=approval.id,
         task_id=approval.task_id,
         content_version_id=approval.content_version_id,
@@ -230,10 +232,16 @@ def _build_outbox(approval: Approval) -> ResumeOutboxEvent:
         ),
         status="pending",
         payload={
+            "kind": "approval_decision",
+            "event_id": str(event_id),
             "approval_id": str(approval.id),
             "task_id": str(approval.task_id),
+            "version_id": str(approval.content_version_id),
             "content_version_id": str(approval.content_version_id),
             "decision": approval.decision.value,
+            **(
+                {"feedback": approval.feedback} if approval.feedback is not None else {}
+            ),
         },
     )
 

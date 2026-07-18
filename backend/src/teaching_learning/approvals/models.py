@@ -199,7 +199,9 @@ class ResumeOutboxEvent(Base):
 
     __tablename__ = "resume_outbox_events"
     __table_args__ = (
-        CheckConstraint("status = 'pending'", name="ck_resume_outbox_pending"),
+        CheckConstraint(
+            "status IN ('pending', 'published')", name="ck_resume_outbox_pending"
+        ),
         CheckConstraint(
             "octet_length(payload::text) <= 8192",
             name="ck_resume_outbox_payload_size",
