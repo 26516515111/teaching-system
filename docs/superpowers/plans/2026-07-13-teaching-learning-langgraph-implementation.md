@@ -40,7 +40,7 @@ MVP 必须在本地 Compose/Fake Provider 模式下跑通以下真实纵向闭�
 
 - [x] **MVP-A：收束 Task 12** — 保留现有 Artifact 基础实现，完成固定 CJK 字体环境契约、PDF 冒烟和当前脏改动提交；不再进行 Task 12 阶段审查。
 - [x] **MVP-B：完成 Task 13** — 组合父图、真实 PostgreSQL checkpoint、角色路由、可选搜索以及答题/审批恢复。
-- [ ] **MVP-C：完成 Task 14** — 提供任务 API、Celery worker、resume outbox、SSE 和 redelivery-safe 执行。
+- [x] **MVP-C：完成 Task 14** — 提供任务 API、Celery worker、resume outbox、SSE 和 redelivery-safe 执行。
 - [ ] **MVP-D：完成 Task 16** — 在现有 Task 15 前端上接入任务创建、时间线、在线答题、审批、引用与下载。
 - [ ] **MVP-E：补齐 Task 17 的 MVP 必需项** — 只先完成会阻止安全本地演示的 Origin/CSRF、权限、稳定错误响应和关键审计事件；其余可观测性随后继续实现。
 - [ ] **MVP-F：完成 Task 18 原型运行面** — Compose、Fake Provider seed、健康检查、最小 README 和两条原型冒烟脚本。
