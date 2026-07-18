@@ -95,7 +95,10 @@ def test_expected_storage_read_failures_are_stable_503(
     response = client.get(f"/api/artifacts/{artifact.id}/download")
 
     assert response.status_code == 503
-    assert response.json() == {"detail": "artifact_storage_unavailable"}
+    assert response.json()["detail"] == "artifact_storage_unavailable"
+    assert response.json()["code"] == "artifact_storage_unavailable"
+    assert response.json()["request_id"] == response.headers["X-Request-ID"]
+    assert response.headers["content-type"].startswith("application/problem+json")
     assert "secret-storage-key" not in response.text
 
 

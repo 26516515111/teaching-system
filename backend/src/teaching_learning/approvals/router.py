@@ -20,6 +20,8 @@ from teaching_learning.approvals.service import (
     get_approval,
 )
 from teaching_learning.identity.dependencies import CsrfToken, CurrentUser, DbSession
+from teaching_learning.shared.audit import emit_audit_event
+from teaching_learning.shared.problems import get_request_id
 
 router = APIRouter(prefix="/api/tasks", tags=["approvals"])
 
@@ -101,5 +103,13 @@ async def create_approval(
         raise _http_error(error) from error
     response.status_code = (
         status.HTTP_202_ACCEPTED if result.created else status.HTTP_200_OK
+    )
+    emit_audit_event(
+        action="approval.decide",
+        outcome="success",
+        actor_id=user.id,
+        task_id=task_id,
+        request_id=get_request_id(),
+        details={"decision": request.decision.value},
     )
     return _response(result)

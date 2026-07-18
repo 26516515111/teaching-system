@@ -105,11 +105,11 @@ def test_role_task_and_course_membership_are_enforced(api: ApiActors) -> None:
 
     assert (
         api.teacher.post("/api/tasks", json=_student_payload(course.id)).status_code
-        == 422
+        == 403
     )
     assert (
         api.student.post("/api/tasks", json=_teacher_payload(course.id)).status_code
-        == 422
+        == 403
     )
     created = api.student.post("/api/tasks", json=_student_payload(course.id))
     assert created.status_code == 202

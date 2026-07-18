@@ -21,6 +21,8 @@ from teaching_learning.assessments.service import (
     submit_attempt,
 )
 from teaching_learning.identity.dependencies import CsrfToken, CurrentUser, DbSession
+from teaching_learning.shared.audit import emit_audit_event
+from teaching_learning.shared.problems import get_request_id
 
 router = APIRouter(prefix="/api/tasks", tags=["assessments"])
 
@@ -88,5 +90,13 @@ async def create_attempt(
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(error)) from error
     response.status_code = (
         status.HTTP_202_ACCEPTED if result.created else status.HTTP_200_OK
+    )
+    emit_audit_event(
+        action="answer.submit",
+        outcome="success",
+        actor_id=user.id,
+        task_id=task_id,
+        request_id=get_request_id(),
+        details={"attempt_id": str(result.attempt.id)},
     )
     return AttemptResponse.model_validate(result.attempt)

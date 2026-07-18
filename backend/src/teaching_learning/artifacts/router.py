@@ -12,6 +12,8 @@ from teaching_learning.artifacts.service import SqlAlchemyArtifactRepository
 from teaching_learning.config import get_settings
 from teaching_learning.identity.dependencies import CurrentUser, DbSession
 from teaching_learning.providers.storage import LocalObjectStorage, UnsafeObjectKeyError
+from teaching_learning.shared.audit import emit_audit_event
+from teaching_learning.shared.problems import get_request_id
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
@@ -39,6 +41,13 @@ async def download_artifact(
             status.HTTP_503_SERVICE_UNAVAILABLE, "artifact_storage_unavailable"
         )
     filename = f"artifact-{artifact.id}.{FORMAT_EXTENSIONS[artifact.format]}"
+    emit_audit_event(
+        action="artifact.download",
+        outcome="success",
+        actor_id=current_user.id,
+        artifact_id=artifact.id,
+        request_id=get_request_id(),
+    )
     return StreamingResponse(
         BytesIO(data),
         media_type=artifact.mime_type,

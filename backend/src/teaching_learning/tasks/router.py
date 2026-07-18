@@ -10,6 +10,8 @@ from fastapi import APIRouter, Header, HTTPException, status
 from fastapi.responses import StreamingResponse
 
 from teaching_learning.identity.dependencies import CsrfToken, CurrentUser, DbSession
+from teaching_learning.shared.audit import emit_audit_event
+from teaching_learning.shared.problems import get_request_id
 from teaching_learning.tasks.events import iter_progress_events, sse_message
 from teaching_learning.tasks.schemas import TaskCreateRequest, TaskResponse
 from teaching_learning.tasks.service import (
@@ -32,17 +34,23 @@ async def create_task_route(
     _csrf: CsrfToken,
 ) -> object:
     try:
-        return await create_task(
+        task = await create_task(
             session,
             user,
             course_id=request.course_id,
             task_type=request.task_type,
             input_snapshot=dict(request.input),
         )
+        emit_audit_event(
+            action="task.create",
+            outcome="success",
+            actor_id=user.id,
+            task_id=task.id,
+            request_id=get_request_id(),
+        )
+        return task
     except InvalidRoleTaskError as error:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)
-        ) from error
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(error)) from error
     except TaskNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
 

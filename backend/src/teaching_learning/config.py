@@ -41,6 +41,20 @@ class Settings(BaseSettings):
     search_timeout_seconds: PositiveFloat = 15.0
     search_max_connections: PositiveInt = 20
     search_max_results: Annotated[int, Field(ge=1, le=3)] = 3
+    frontend_origins: str = (
+        "http://localhost:3000,http://127.0.0.1:3000,"
+        "http://localhost:5173,http://127.0.0.1:5173"
+    )
+
+    @property
+    def trusted_origins(self) -> frozenset[str]:
+        """Return explicitly configured browser origins without wildcard matching."""
+
+        return frozenset(
+            origin.strip().rstrip("/")
+            for origin in self.frontend_origins.split(",")
+            if origin.strip()
+        )
 
     @field_validator("app_secret_key")
     @classmethod
