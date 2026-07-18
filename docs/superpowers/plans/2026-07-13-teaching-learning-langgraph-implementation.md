@@ -1,12 +1,83 @@
 # TeachingLearning LangGraph Platform Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** During the MVP-first phase, use `superpowers:executing-plans` and implementation subagents as needed. Do not run per-task specification review or code review. Targeted implementation checks are still required. After all planned product features are implemented, run the unified review and full verification phase defined below. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build the approved full-stack teaching platform with durable LangGraph workflows for course ingestion, student review, teacher preparation, role-owned approval, and artifact export.
 
 **Architecture:** Use a modular Python monolith shared by FastAPI and a Celery worker, with PostgreSQL/pgvector as the durable data and checkpoint store and Redis as the queue/event transport. A React/TypeScript SPA provides course management, a workflow console, online exercises, approvals, and downloads; all external AI and search calls sit behind injectable provider interfaces.
 
 **Tech Stack:** Python 3.12, FastAPI, SQLAlchemy 2, Alembic, Pydantic 2, LangGraph, Celery, Redis, PostgreSQL/pgvector, React 19, TypeScript, Vite, TanStack Query, React Router, Tailwind CSS, Radix UI, Lucide, Pytest, Vitest, Playwright, Docker Compose.
+
+---
+
+## MVP 优先执行策略（2026-07-18 起生效）
+
+本节覆盖本计划中旧的“每个 Task 完成后立即进行规格审查和代码审查”的执行方式。项目目标和最终功能范围不缩减，只调整交付顺序：先完成一个使用真实目标架构的最小可运行原型，再补齐剩余功能，最后统一进行项目审查、代码审查和完整测试。
+
+### 1. 执行原则
+
+- MVP 阶段保留 FastAPI、PostgreSQL/pgvector、Redis、Celery、LangGraph checkpoint 和 React 前端，不使用只存在于前端的 Stub 流程替代核心后端链路。
+- Fake Chat、Embedding、Search 和 Object Storage Provider 可用于本地原型，避免 MVP 依赖公网模型或搜索服务；Provider 接口保持与生产适配器一致。
+- Task 12-18 开发期间不派发规格审查 Agent 或代码审查 Agent，不执行跨仓库的全面审查，也不因 Minor/风格问题阻塞原型推进。
+- 实现 Agent 可以并行处理文件互不重叠的独立任务；同一模块或共享迁移必须串行，避免污染隔离 worktree。
+- 每个开发步骤仍需运行与改动直接相关的最小验证，例如目标测试文件、模块导入、迁移 head、TypeScript typecheck 或生产 build。轻量验证只证明当前改动可继续集成，不等同于完整测试通过。
+- 临时技术债、兼容性限制和未执行的验证必须记录在 `日志.md`；不得用删除测试、吞掉异常或绕过真实数据流的方式制造“可运行”假象。
+
+### 2. 最小 MVP 功能边界
+
+MVP 必须在本地 Compose/Fake Provider 模式下跑通以下真实纵向闭环：
+
+1. **五服务启动**：`frontend`、`api`、`worker`、`postgres`、`redis` 均可启动并通过基本健康检查，数据库可升级到当前 Alembic head。
+2. **教师入口**：教师注册/登录，创建课程，上传一份受支持资料，资料完成解析与向量入库。
+3. **学生入口**：学生注册/登录，通过邀请码加入课程，能够看到课程和已就绪资料。
+4. **学生复习旅程**：创建学生复习任务，LangGraph 使用相同 `thread_id` 在 `waiting_answer` 暂停；学生提交答案后恢复评分，必要时生成补救内容，随后进入本人审批并完成。
+5. **教师备课旅程**：创建教师备课任务，生成同一版本的教学目标、教案、课件、讲稿和引用，质量检查通过后进入教师本人审批并完成。
+6. **运行时闭环**：任务由 Celery 执行，Redis 传递队列/事件，PostgreSQL 保存任务状态、outbox、版本和 checkpoint；SSE 至少能把 running、waiting、completed、failed 状态同步给前端。
+7. **产物闭环**：学生可下载 Markdown 或 PDF，教师可下载 DOCX 或 PPTX；下载必须来自本人已批准版本。MVP 只要求在锁定的 `Teach-artifacts`/Compose 环境内可重复生成并可被对应解析器打开，跨操作系统字节一致性留最终审查确认。
+8. **最小安全边界**：认证、CSRF、角色所有权、跨账号 404、幂等键冲突和安全下载头保持有效；完整日志脱敏、指标覆盖和 RFC 9457 一致性可在 MVP 冒烟通过后继续补齐。
+
+### 3. MVP 实施顺序
+
+- [ ] **MVP-A：收束 Task 12** — 保留现有 Artifact 基础实现，完成固定 CJK 字体环境契约、PDF 冒烟和当前脏改动提交；不再进行 Task 12 阶段审查。
+- [ ] **MVP-B：完成 Task 13** — 组合父图、真实 PostgreSQL checkpoint、角色路由、可选搜索以及答题/审批恢复。
+- [ ] **MVP-C：完成 Task 14** — 提供任务 API、Celery worker、resume outbox、SSE 和 redelivery-safe 执行。
+- [ ] **MVP-D：完成 Task 16** — 在现有 Task 15 前端上接入任务创建、时间线、在线答题、审批、引用与下载。
+- [ ] **MVP-E：补齐 Task 17 的 MVP 必需项** — 只先完成会阻止安全本地演示的 Origin/CSRF、权限、稳定错误响应和关键审计事件；其余可观测性随后继续实现。
+- [ ] **MVP-F：完成 Task 18 原型运行面** — Compose、Fake Provider seed、健康检查、最小 README 和两条原型冒烟脚本。
+- [ ] **MVP-G：执行原型冒烟** — 在干净 Compose 数据卷上分别跑通教师和学生旅程，记录命令、关键任务 ID、thread ID、状态转换和产物解析结果。
+
+### 4. MVP 阶段轻量验证门禁
+
+每个 Task 只执行以下与当前集成直接相关的验证，不运行 `make verify` 或全量测试矩阵：
+
+- 后端：改动模块的目标 Pytest、`python -m compileall`、相关 Ruff/Mypy；有迁移时只确认单一 Alembic head，并在 Compose 可用后执行向前升级。
+- 前端：改动功能的目标 Vitest、`npm run typecheck`、`npm run build`。
+- 运行时：目标 API 的单次成功请求和关键失败请求、worker 单任务执行、SSE 单客户端重连、对应 artifact 可打开。
+- PDF：使用锁定字体环境生成中文样例，使用 `pypdf` 提取文字；MVP 不要求跨操作系统或不同原生库版本 SHA 相同。
+- 阶段结束只提交实现和验证记录，不输出 `SPEC APPROVED`、`QUALITY APPROVED` 或“全量测试通过”结论。
+
+### 5. MVP 完成判定
+
+只有同时满足以下条件，才可称为“原型 MVP 可运行”：
+
+- `docker compose up -d --build` 后五个服务处于 running/healthy；
+- 教师和学生两条纵向旅程均通过真实 API、worker、checkpoint 和前端交互完成；
+- 至少一个等待答案 checkpoint 和一个等待审批 checkpoint 能在后续请求中用相同 `thread_id` 恢复；
+- 至少一个学生产物和一个教师产物能够下载并由对应解析器打开；
+- 未发现阻断演示的 500、无限重试、重复版本、重复 artifact 或跨账号数据泄漏；
+- 结果与所有已知限制已写入 `日志.md` 和 README 的 MVP 运行章节。
+
+### 6. 项目完成后的统一审查与测试
+
+MVP 通过后继续完成计划中仍未实现或仅有原型实现的功能。只有 Task 1-18 的功能代码全部完成后，才开始统一质量阶段：
+
+1. 逐条核对本计划和规格追踪表，进行一次完整项目规格审查；
+2. 对认证、存储、LangGraph 状态、checkpoint、Celery/outbox、Artifact、SSE 和前端数据流进行跨模块代码审查；
+3. 统一修复所有 Critical/Important，集中记录并处理适合本项目的 Minor；
+4. 执行后端全量 Pytest、Ruff、format、strict Mypy、迁移 upgrade/downgrade/drift；
+5. 执行前端全量 Vitest、typecheck、build 和 Playwright；
+6. 执行 Compose、worker 重启恢复、幂等重放、跨账号 404、引用真实性、安全与视觉回归；
+7. 所有整改完成后重新运行完整矩阵，最终结果写入 README、`日志.md` 和交付说明。
 
 ---
 
