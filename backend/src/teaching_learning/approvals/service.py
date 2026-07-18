@@ -239,9 +239,6 @@ def _build_outbox(approval: Approval) -> ResumeOutboxEvent:
             "version_id": str(approval.content_version_id),
             "content_version_id": str(approval.content_version_id),
             "decision": approval.decision.value,
-            **(
-                {"feedback": approval.feedback} if approval.feedback is not None else {}
-            ),
         },
     )
 

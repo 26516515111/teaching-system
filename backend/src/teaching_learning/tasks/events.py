@@ -15,7 +15,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teaching_learning.approvals.models import ResumeOutboxEvent
+from teaching_learning.approvals.models import Approval, ResumeOutboxEvent
 from teaching_learning.assessments.models import AssessmentAttempt
 from teaching_learning.config import get_settings
 from teaching_learning.db import get_sessionmaker
@@ -43,19 +43,18 @@ class ResumeEnvelope(BaseModel):
         }
 
 
-def approval_resume_envelope(event: ResumeOutboxEvent) -> ResumeEnvelope:
-    payload = event.payload
+def approval_resume_envelope(
+    event: ResumeOutboxEvent, approval: Approval
+) -> ResumeEnvelope:
     return ResumeEnvelope(
         event_id=event.id,
         kind="approval_decision",
         task_id=event.task_id,
         version_id=event.content_version_id,
         payload={
-            "decision": str(payload["decision"]),
+            "decision": approval.decision.value,
             **(
-                {"feedback": str(payload["feedback"])}
-                if payload.get("feedback") is not None
-                else {}
+                {"feedback": approval.feedback} if approval.feedback is not None else {}
             ),
         },
     )

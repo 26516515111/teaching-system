@@ -8,13 +8,17 @@ from uuid import UUID, uuid4
 import pytest_asyncio
 from sqlalchemy import func, select, text
 
+from teaching_learning.approvals.models import ResumeOutboxEvent
+from teaching_learning.approvals.schemas import ApprovalRequest
+from teaching_learning.approvals.service import approve_content
 from teaching_learning.assessments.models import Task
 from teaching_learning.db import get_engine, get_sessionmaker
 from teaching_learning.identity.models import User, UserRole
 from teaching_learning.tasks.events import ResumeEnvelope
 from teaching_learning.tasks.models import TaskDelivery
 from teaching_learning.tasks.service import create_task
-from teaching_learning.workflows.jobs import run_delivery
+from teaching_learning.workflows.jobs import dispatch_resume_pending, run_delivery
+from tests.factories import create_waiting_approval_task
 
 
 class CountingRunner:
@@ -109,6 +113,44 @@ async def test_duplicate_resume_event_is_consumed_once_and_feedback_survives() -
     assert first == second
     assert runner.resumes == 1
     assert first["resume_payload"]["feedback"] == "add worked examples"
+
+
+async def test_dispatcher_loads_feedback_without_outbox_copy() -> None:
+    async with get_sessionmaker()() as session:
+        owner = User(
+            email=f"{uuid4()}@example.test",
+            username=f"u_{uuid4().hex[:12]}",
+            password_digest="x",
+            role=UserRole.STUDENT,
+            display_name="Student",
+        )
+        session.add(owner)
+        await session.flush()
+        task = await create_waiting_approval_task(session, owner_id=owner.id)
+        assert task.version_id is not None
+        await approve_content(
+            session,
+            owner,
+            task_id=task.id,
+            idempotency_key="dispatcher-feedback",
+            request=ApprovalRequest(
+                version_id=task.version_id,
+                decision="rejected",
+                feedback="add worked examples",
+            ),
+        )
+        payload = await session.scalar(select(ResumeOutboxEvent.payload))
+
+    assert payload is not None
+    assert "feedback" not in payload
+    published: list[ResumeEnvelope] = []
+
+    sent = await dispatch_resume_pending(
+        lambda _task_id, _delivery_id, envelope: published.append(envelope)
+    )
+
+    assert sent == 1
+    assert published[0].workflow_payload()["feedback"] == "add worked examples"
 
 
 async def test_failed_delivery_is_recorded_and_task_can_be_retried() -> None:

@@ -12,7 +12,7 @@ from langchain_core.runnables import RunnableLambda
 from pydantic import JsonValue
 from sqlalchemy import select, text
 
-from teaching_learning.approvals.models import ContentType, ResumeOutboxEvent
+from teaching_learning.approvals.models import Approval, ContentType, ResumeOutboxEvent
 from teaching_learning.approvals.service import create_content_version
 from teaching_learning.assessments.models import Task
 from teaching_learning.config import get_settings
@@ -283,17 +283,24 @@ async def dispatch_resume_pending(
     sent = 0
     async with get_sessionmaker()() as session:
         rows = list(
-            await session.scalars(
-                select(ResumeOutboxEvent)
-                .where(ResumeOutboxEvent.status == "pending")
-                .order_by(ResumeOutboxEvent.created_at)
-                .limit(batch_size)
-                .with_for_update(skip_locked=True)
-            )
+            (
+                await session.execute(
+                    select(ResumeOutboxEvent, Approval)
+                    .join(Approval, Approval.id == ResumeOutboxEvent.approval_id)
+                    .where(ResumeOutboxEvent.status == "pending")
+                    .order_by(ResumeOutboxEvent.created_at)
+                    .limit(batch_size)
+                    .with_for_update(of=ResumeOutboxEvent, skip_locked=True)
+                )
+            ).tuples()
         )
-        for row in rows:
-            publish(row.task_id, uuid4(), approval_resume_envelope(row))
-            row.status = "published"
+        for outbox, approval in rows:
+            publish(
+                outbox.task_id,
+                uuid4(),
+                approval_resume_envelope(outbox, approval),
+            )
+            outbox.status = "published"
             sent += 1
         await session.commit()
     return sent
