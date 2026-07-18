@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+import subprocess
+import sys
 from html import unescape
 from importlib.metadata import PackageNotFoundError, version
 from io import BytesIO
@@ -20,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from teaching_learning.artifacts.docx import DocxRenderer
 from teaching_learning.artifacts.markdown import MarkdownRenderer
 from teaching_learning.artifacts.models import Artifact, ArtifactFormat
-from teaching_learning.artifacts.pdf import WeasyPrintRenderer
+from teaching_learning.artifacts.pdf import RendererUnavailableError, WeasyPrintRenderer
 from teaching_learning.artifacts.pptx import PptxRenderer
 from teaching_learning.artifacts.service import (
     ApprovedContent,
@@ -86,6 +88,100 @@ def student_content() -> VersionedContent:
             },
         }
     )
+
+
+def chinese_student_content() -> VersionedContent:
+    return VersionedContent.model_validate(
+        {
+            "content_type": "student_review",
+            "content": {
+                "audience": "student",
+                "title": "中文教学资料",
+                "sections": [{"heading": "力学", "body": "力改变物体的运动状态。"}],
+            },
+        }
+    )
+
+
+def test_pdf_embeds_verified_noto_font_and_extracts_chinese() -> None:
+    approved = ApprovedContent.from_version(VERSION_ID, chinese_student_content())
+
+    rendered = WeasyPrintRenderer().render(approved)
+    reader = PdfReader(BytesIO(rendered))
+    text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    font_names: list[str] = []
+    embedded = False
+    for page in reader.pages:
+        fonts = page["/Resources"]["/Font"].get_object()
+        for font_reference in fonts.values():
+            font = font_reference.get_object()
+            font_names.append(str(font.get("/BaseFont", "")))
+            for descendant_reference in font.get("/DescendantFonts", []):
+                descendant = descendant_reference.get_object()
+                descriptor_reference = descendant.get("/FontDescriptor")
+                if descriptor_reference is None:
+                    continue
+                descriptor = descriptor_reference.get_object()
+                embedded = embedded or any(
+                    key in descriptor
+                    for key in ("/FontFile", "/FontFile2", "/FontFile3")
+                )
+
+    assert "中文教学资料" in text
+    assert "力改变物体的运动状态。" in text
+    normalized_names = [re.sub("[^a-z]", "", name.casefold()) for name in font_names]
+    assert any("notosanssc" in name for name in normalized_names), font_names
+    assert embedded
+
+
+@pytest.mark.parametrize("font_state", ["missing", "wrong_hash"])
+def test_pdf_rejects_unavailable_or_unverified_font(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, font_state: str
+) -> None:
+    monkeypatch.setenv("CONDA_PREFIX", str(tmp_path))
+    if font_state == "wrong_hash":
+        font_path = tmp_path / "fonts" / "NotoSansCJKsc-VF.ttf"
+        font_path.parent.mkdir(parents=True)
+        font_path.write_bytes(b"not the approved font")
+
+    with pytest.raises(RendererUnavailableError, match="renderer_unavailable"):
+        WeasyPrintRenderer().render(
+            ApprovedContent.from_version(VERSION_ID, chinese_student_content())
+        )
+
+
+def test_pdf_is_byte_stable_across_independent_processes() -> None:
+    code = """
+import hashlib
+from uuid import UUID
+from teaching_learning.artifacts.models import ApprovedContent
+from teaching_learning.artifacts.pdf import WeasyPrintRenderer
+from teaching_learning.workflows.content_models import VersionedContent
+version = VersionedContent.model_validate({
+    'content_type': 'student_review',
+    'content': {
+        'audience': 'student',
+        'title': '中文教学资料',
+        'sections': [{'heading': '力学', 'body': '力改变物体的运动状态。'}],
+    },
+})
+approved = ApprovedContent.from_version(
+    UUID('12345678-1234-5678-1234-567812345678'), version
+)
+print(hashlib.sha256(WeasyPrintRenderer().render(approved)).hexdigest())
+"""
+    digests = [
+        subprocess.run(
+            [sys.executable, "-c", code],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        for _ in range(2)
+    ]
+
+    assert len(digests[0]) == 64
+    assert digests[0] == digests[1]
 
 
 def teacher_content(*, citation_id: str = "source-1") -> VersionedContent:

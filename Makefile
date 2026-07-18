@@ -1,4 +1,5 @@
 CONDA_ENV ?= Teach
+ARTIFACTS_CONDA_ENV ?= Teach-artifacts
 DATABASE_URL ?= postgresql+psycopg://teaching_learning:teaching_learning@localhost:5432/teaching_learning_test
 
 export DATABASE_URL
@@ -9,7 +10,7 @@ else
 NPM ?= npm
 endif
 
-.PHONY: check check-backend db-down db-up install-backend install-frontend migrate test-smoke
+.PHONY: check check-backend db-down db-up install-artifacts-env install-backend install-frontend migrate test-smoke
 
 check: check-backend
 
@@ -27,6 +28,10 @@ db-down:
 
 install-backend:
 	conda run -n $(CONDA_ENV) python -m pip install -c backend/constraints.txt -e "backend[dev]"
+
+install-artifacts-env:
+	conda env update --file environment-artifacts.yml --prune
+	conda run -n $(ARTIFACTS_CONDA_ENV) python -m pip install -c backend/constraints.txt -e "backend[dev]"
 
 migrate:
 	conda run -n $(CONDA_ENV) python -m alembic -c backend/alembic.ini upgrade head

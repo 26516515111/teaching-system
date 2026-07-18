@@ -1,0 +1,11 @@
+name: Teach-artifacts
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - pip
+  - weasyprint=66.0
+  # conda-forge supplies this font under the SIL Open Font License 1.1;
+  # its binary and license remain in the environment and are not vendored here.
+  - font-ttf-noto-cjk=2.004=h77eed37_0
