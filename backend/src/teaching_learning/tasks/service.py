@@ -8,10 +8,25 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teaching_learning.assessments.models import Task
+from teaching_learning.approvals.models import ContentVersion
+from teaching_learning.artifacts.service import SqlAlchemyArtifactRepository
+from teaching_learning.assessments.models import (
+    AssessmentAttempt,
+    Exercise,
+    Task,
+    Weakness,
+)
 from teaching_learning.courses.models import Course, CourseMembership, MembershipStatus
 from teaching_learning.identity.models import User, UserRole
 from teaching_learning.tasks.models import TaskDispatchOutbox, TaskProgressEvent
+from teaching_learning.tasks.schemas import (
+    ContentVersionResult,
+    ScoreResult,
+    TaskResponse,
+    TaskResult,
+    WeaknessResult,
+)
+from teaching_learning.workflows.content_models import VersionedContent
 
 TaskType = Literal["student_review", "teacher_prep"]
 
@@ -110,6 +125,79 @@ async def get_owned_task(session: AsyncSession, owner: User, task_id: UUID) -> T
     if task is None:
         raise TaskNotFoundError("task_not_found")
     return task
+
+
+async def get_owned_task_detail(
+    session: AsyncSession, owner: User, task_id: UUID
+) -> TaskResponse:
+    task = await get_owned_task(session, owner, task_id)
+    exercises = list(
+        await session.scalars(
+            select(Exercise)
+            .where(Exercise.task_id == task.id)
+            .order_by(Exercise.created_at, Exercise.id)
+        )
+    )
+    version = None
+    artifacts = []
+    if task.version_id is not None:
+        stored_version = await session.scalar(
+            select(ContentVersion).where(
+                ContentVersion.id == task.version_id,
+                ContentVersion.task_id == task.id,
+            )
+        )
+        if stored_version is not None:
+            validated = VersionedContent.model_validate(
+                {
+                    "content_type": stored_version.content_type,
+                    "content": stored_version.content,
+                }
+            )
+            version = ContentVersionResult(
+                id=stored_version.id,
+                task_id=stored_version.task_id,
+                version_number=stored_version.version_number,
+                content_type=validated.content_type,
+                content=validated.content,
+                parent_version_id=stored_version.parent_version_id,
+                created_at=stored_version.created_at,
+            )
+            artifacts = await SqlAlchemyArtifactRepository(
+                session
+            ).list_downloadable_artifacts(stored_version.id, owner.id)
+
+    latest_attempt = await session.scalar(
+        select(AssessmentAttempt)
+        .where(AssessmentAttempt.task_id == task.id)
+        .order_by(AssessmentAttempt.submitted_at.desc(), AssessmentAttempt.id.desc())
+        .limit(1)
+    )
+    score = None
+    if latest_attempt is not None:
+        weaknesses = list(
+            await session.scalars(
+                select(Weakness)
+                .where(Weakness.attempt_id == latest_attempt.id)
+                .order_by(Weakness.knowledge_point, Weakness.id)
+            )
+        )
+        score = ScoreResult(
+            total_score=latest_attempt.total_score,
+            total_possible=latest_attempt.total_possible,
+            error_rate=latest_attempt.error_rate,
+            weaknesses=[WeaknessResult.model_validate(item) for item in weaknesses],
+        )
+    return TaskResponse.model_validate(task).model_copy(
+        update={
+            "result": TaskResult(
+                exercises=exercises,
+                version=version,
+                score=score,
+                artifacts=artifacts,
+            )
+        }
+    )
 
 
 async def list_owned_tasks(session: AsyncSession, owner: User) -> list[Task]:

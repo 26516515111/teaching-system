@@ -94,7 +94,7 @@ export function TaskConsolePage() {
           ) : (
             <p>
               {task.data.status === "completed"
-                ? "后端尚未提供已完成版本读取接口。"
+                ? "尚未生成版本。"
                 : "结果将在工作流生成后显示。"}
             </p>
           )}
@@ -104,7 +104,7 @@ export function TaskConsolePage() {
           {task.data.result?.artifacts?.length ? (
             <ArtifactList artifacts={task.data.result.artifacts} />
           ) : task.data.status === "completed" ? (
-            <p>后端尚未提供产物列表接口。</p>
+            <p>暂无可下载产物。</p>
           ) : null}
         </section>
         <TaskActionPanel

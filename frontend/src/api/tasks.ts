@@ -91,8 +91,7 @@ export interface Task {
   version_id: string | null;
   created_at: string;
   updated_at: string;
-  /** Optional forward-compatible read model. The current Task 14 API does not populate it. */
-  result?: TaskResult;
+  result?: TaskResult | null;
 }
 export interface ApprovalView {
   version: ContentVersion;

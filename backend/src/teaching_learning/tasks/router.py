@@ -17,6 +17,7 @@ from teaching_learning.tasks.service import (
     TaskNotFoundError,
     create_task,
     get_owned_task,
+    get_owned_task_detail,
     list_owned_tasks,
 )
 
@@ -56,7 +57,7 @@ async def get_task_route(
     task_id: UUID, session: DbSession, user: CurrentUser
 ) -> object:
     try:
-        return await get_owned_task(session, user, task_id)
+        return await get_owned_task_detail(session, user, task_id)
     except TaskNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
 

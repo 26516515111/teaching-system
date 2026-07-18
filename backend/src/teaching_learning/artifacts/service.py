@@ -214,3 +214,28 @@ class SqlAlchemyArtifactRepository:
             )
         )
         return result
+
+    async def list_downloadable_artifacts(
+        self, source_version_id: UUID, actor_id: UUID
+    ) -> list[Artifact]:
+        return list(
+            await self.session.scalars(
+                select(Artifact)
+                .join(ContentVersion, ContentVersion.id == Artifact.source_version_id)
+                .join(Task, Task.id == ContentVersion.task_id)
+                .join(User, User.id == Task.owner_id)
+                .join(
+                    Approval,
+                    (Approval.content_version_id == ContentVersion.id)
+                    & (Approval.task_id == Task.id),
+                )
+                .where(
+                    Artifact.source_version_id == source_version_id,
+                    Task.owner_id == actor_id,
+                    User.role == Task.owner_role,
+                    Approval.reviewer_id == actor_id,
+                    Approval.decision == ApprovalDecision.APPROVED,
+                )
+                .order_by(Artifact.format, Artifact.id)
+            )
+        )

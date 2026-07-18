@@ -158,6 +158,20 @@ describe("workflow console", () => {
     );
   });
 
+  it("describes an empty completed result without claiming an API is missing", async () => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const completed = task("completed", { result: undefined });
+    renderApp({
+      user: studentUser(),
+      task: completed,
+      initialEntries: [`/tasks/${completed.id}`],
+    });
+
+    expect(await screen.findByText("尚未生成版本。")).toBeVisible();
+    expect(screen.getByText("暂无可下载产物。")).toBeVisible();
+    expect(screen.queryByText(/尚未提供.*接口/)).not.toBeInTheDocument();
+  });
+
   it("creates only the task type allowed for the signed-in role", async () => {
     const user = userEvent.setup();
     const course = {
