@@ -7,6 +7,7 @@ import { afterEach, vi } from "vitest";
 
 import type { User } from "../src/api/auth";
 import type { Course, CourseDocument } from "../src/api/courses";
+import type { Task, TaskStatus } from "../src/api/tasks";
 import { createAppRouter } from "../src/app/router";
 import { createQueryClient } from "../src/app/queryClient";
 
@@ -22,6 +23,31 @@ interface RenderAppOptions {
   documentSnapshots?: CourseDocument[][];
   documentsStatus?: number;
   initialEntries?: string[];
+  task?: Task;
+  taskStatus?: number;
+  approval?: unknown;
+  attempt?: unknown;
+}
+
+export function task(
+  status: TaskStatus = "queued",
+  overrides: Partial<Task> = {},
+): Task {
+  return {
+    id: "77777777-7777-4777-8777-777777777777",
+    course_id: "55555555-5555-4555-8555-555555555555",
+    owner_id: studentUser().id,
+    owner_role: "student",
+    task_type: "student_review",
+    thread_id: "task-thread-1",
+    status,
+    input_snapshot: { topic: "牛顿第二定律" },
+    error: null,
+    version_id: null,
+    created_at: "2026-07-18T08:00:00Z",
+    updated_at: "2026-07-18T08:01:00Z",
+    ...overrides,
+  };
 }
 
 export function teacherUser(overrides: Partial<User> = {}): User {
@@ -68,6 +94,10 @@ export function renderApp({
   documentSnapshots,
   documentsStatus = 200,
   initialEntries = ["/courses"],
+  task: currentTask,
+  taskStatus = 200,
+  approval,
+  attempt,
 }: RenderAppOptions = {}) {
   let currentDocuments = [...documents];
   let documentListRequests = 0;
@@ -120,6 +150,34 @@ export function renderApp({
           },
           joinStatus,
         );
+      }
+      if (url === "/api/tasks" && method === "POST") {
+        return jsonResponse(currentTask ?? task("queued"), 202);
+      }
+      if (currentTask && url === `/api/tasks/${currentTask.id}`) {
+        if (taskStatus !== 200) return problemResponse(taskStatus);
+        return jsonResponse(currentTask);
+      }
+      if (
+        currentTask &&
+        url === `/api/tasks/${currentTask.id}/approval` &&
+        method === "GET"
+      ) {
+        return jsonResponse(approval ?? {}, 200);
+      }
+      if (
+        currentTask &&
+        url === `/api/tasks/${currentTask.id}/approval` &&
+        method === "POST"
+      ) {
+        return jsonResponse(approval ?? {}, 202);
+      }
+      if (
+        currentTask &&
+        url === `/api/tasks/${currentTask.id}/attempts` &&
+        method === "POST"
+      ) {
+        return jsonResponse(attempt ?? {}, 202);
       }
       if (course && url === `/api/courses/${course.id}`) {
         if (courseStatus !== 200) return problemResponse(courseStatus);

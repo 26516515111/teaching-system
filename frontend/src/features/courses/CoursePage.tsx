@@ -6,6 +6,7 @@ import { ApiProblem } from "../../api/client";
 import type { AppOutletContext } from "../../app/AppShell";
 import { Problem } from "../auth/LoginPage";
 import { DocumentPanel } from "./DocumentPanel";
+import { TaskCreateDialog } from "../tasks/TaskCreateDialog";
 
 export function CoursePage() {
   const { courseId = "" } = useParams();
@@ -32,10 +33,15 @@ export function CoursePage() {
   return (
     <section>
       <Link to="/courses">返回课程</Link>
-      <h1 style={{ marginBottom: "0.25rem" }}>{course.data.name}</h1>
-      <p style={{ marginTop: 0, color: "#5c667a" }}>
-        {course.data.subject} · {course.data.grade}
-      </p>
+      <div className="course-heading">
+        <div>
+          <h1 style={{ marginBottom: "0.25rem" }}>{course.data.name}</h1>
+          <p style={{ marginTop: 0, color: "#5c667a" }}>
+            {course.data.subject} · {course.data.grade}
+          </p>
+        </div>
+        <TaskCreateDialog courseId={courseId} role={user.role} />
+      </div>
       <DocumentPanel courseId={courseId} canManage={user.role === "teacher"} />
     </section>
   );

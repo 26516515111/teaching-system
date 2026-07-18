@@ -10,6 +10,7 @@ import { LoginPage } from "../features/auth/LoginPage";
 import { RegisterPage } from "../features/auth/RegisterPage";
 import { CourseListPage } from "../features/courses/CourseListPage";
 import { CoursePage } from "../features/courses/CoursePage";
+import { TaskConsolePage } from "../features/tasks/TaskConsolePage";
 import { AuthenticatedApp } from "./AppShell";
 
 interface CreateAppRouterOptions {
@@ -32,6 +33,7 @@ export function createAppRouter({
         { index: true, element: <Navigate to="/courses" replace /> },
         { path: "courses", element: <CourseListPage /> },
         { path: "courses/:courseId", element: <CoursePage /> },
+        { path: "tasks/:taskId", element: <TaskConsolePage /> },
       ],
     },
     { path: "*", element: <Navigate to="/courses" replace /> },
