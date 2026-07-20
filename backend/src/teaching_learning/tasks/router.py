@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from teaching_learning.identity.dependencies import CsrfToken, CurrentUser, DbSession
 from teaching_learning.shared.audit import emit_audit_event
+from teaching_learning.shared.metrics import record_task_dispatch
 from teaching_learning.shared.problems import get_request_id
 from teaching_learning.tasks.events import iter_progress_events, sse_message
 from teaching_learning.tasks.schemas import TaskCreateRequest, TaskResponse
@@ -48,6 +49,7 @@ async def create_task_route(
             task_id=task.id,
             request_id=get_request_id(),
         )
+        record_task_dispatch(task_type=request.task_type)
         return task
     except InvalidRoleTaskError as error:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(error)) from error

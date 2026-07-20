@@ -54,6 +54,7 @@ pgvector==0.5.0
 Pillow==12.3.0
 pluggy==1.6.0
 prompt_toolkit==3.0.52
+prometheus_client==0.24.1
 psycopg==3.3.4
 psycopg-binary==3.3.4
 psycopg-pool==3.3.1

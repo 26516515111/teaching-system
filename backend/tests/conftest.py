@@ -23,7 +23,7 @@ os.environ.setdefault(
     "postgresql+psycopg://teaching_learning:teaching_learning@localhost:5432/"
     "teaching_learning_test",
 )
-os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
+os.environ.setdefault("REDIS_URL", "redis://localhost:6393/0")
 
 from teaching_learning.db import get_engine  # noqa: E402
 

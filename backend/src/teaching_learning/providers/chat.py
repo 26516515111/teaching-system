@@ -8,6 +8,8 @@ from typing import Protocol
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
+from teaching_learning.shared.metrics import record_model_call
+
 _MAX_RESPONSE_BYTES = 1024 * 1024
 _MAX_MESSAGE_CONTENT_LENGTH = 200_000
 
@@ -100,6 +102,17 @@ class OpenAICompatibleChatProvider:
         )
 
     async def ainvoke(self, messages: Sequence[Mapping[str, str]]) -> str:
+        try:
+            content = await self._invoke_completion(messages)
+        except Exception:
+            record_model_call(
+                provider="openai-compatible", operation="chat", status="error"
+            )
+            raise
+        record_model_call(provider="openai-compatible", operation="chat", status="ok")
+        return content
+
+    async def _invoke_completion(self, messages: Sequence[Mapping[str, str]]) -> str:
         try:
             async with self._client.stream(
                 "POST",

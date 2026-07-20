@@ -14,7 +14,7 @@ def valid_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "DATABASE_URL",
         "postgresql+psycopg://teaching_learning:teaching_learning@localhost:5432/teaching_learning_test",
     )
-    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6393/0")
 
 
 def test_settings_reject_placeholder_secret(
@@ -25,7 +25,7 @@ def test_settings_reject_placeholder_secret(
         "DATABASE_URL",
         "postgresql+psycopg://teaching_learning:teaching_learning@localhost:5432/teaching_learning_test",
     )
-    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6393/0")
 
     with pytest.raises(ValueError, match="APP_SECRET_KEY"):
         Settings()
@@ -44,5 +44,5 @@ def test_settings_loads_valid_urls_and_default_storage_root(
         "postgresql+psycopg://teaching_learning:teaching_learning@localhost:5432/"
         "teaching_learning_test"
     )
-    assert str(settings.redis_url) == "redis://localhost:6379/0"
+    assert str(settings.redis_url) == "redis://localhost:6393/0"
     assert settings.storage_root == Path("storage")

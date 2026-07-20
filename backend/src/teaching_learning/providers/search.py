@@ -16,6 +16,8 @@ from pydantic import (
     ValidationError,
 )
 
+from teaching_learning.shared.metrics import record_model_call
+
 _MAX_RESPONSE_BYTES = 1024 * 1024
 _MAX_TITLE_LENGTH = 500
 _MAX_SNIPPET_LENGTH = 20_000
@@ -126,6 +128,17 @@ class TavilySearchProvider:
         )
 
     async def ainvoke(self, query: str, *, max_results: int) -> list[SearchResult]:
+        try:
+            results = await self._invoke_search(query, max_results=max_results)
+        except Exception:
+            record_model_call(provider="tavily", operation="search", status="error")
+            raise
+        record_model_call(provider="tavily", operation="search", status="ok")
+        return results
+
+    async def _invoke_search(
+        self, query: str, *, max_results: int
+    ) -> list[SearchResult]:
         if max_results <= 0 or max_results > 3:
             raise ValueError("invalid_max_results")
         try:

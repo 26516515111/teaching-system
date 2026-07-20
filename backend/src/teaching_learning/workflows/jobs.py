@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from collections.abc import Callable
 from typing import Protocol
 from uuid import UUID, uuid4
@@ -10,7 +11,7 @@ from uuid import UUID, uuid4
 from fastapi.encoders import jsonable_encoder
 from langchain_core.runnables import RunnableLambda
 from pydantic import JsonValue
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 import teaching_learning.courses.models  # noqa: F401
 import teaching_learning.knowledge.models  # noqa: F401
@@ -31,13 +32,24 @@ from teaching_learning.config import get_settings
 from teaching_learning.db import get_sessionmaker, utc_now
 from teaching_learning.identity.models import User
 from teaching_learning.providers.storage import LocalObjectStorage
+from teaching_learning.shared.metrics import (
+    observe_approval_wait,
+    observe_task_duration,
+    record_task_delivery_retry,
+    record_task_failure,
+    set_outbox_pending,
+)
 from teaching_learning.tasks.events import (
     ResumeEnvelope,
     append_progress,
     approval_resume_envelope,
     attempt_resume_envelope,
 )
-from teaching_learning.tasks.models import TaskDelivery, TaskDispatchOutbox
+from teaching_learning.tasks.models import (
+    TaskDelivery,
+    TaskDispatchOutbox,
+    TaskProgressEvent,
+)
 from teaching_learning.workflows.content_models import (
     StudentReviewContent,
     TeacherMaterialContent,
@@ -169,6 +181,7 @@ async def run_delivery(
     async with sessionmaker() as session:
         lock_id = _task_lock_id(task_id)
         await session.execute(text("SELECT pg_advisory_lock(:id)"), {"id": lock_id})
+        started = time.perf_counter()
         try:
             existing = await session.get(TaskDelivery, delivery_id)
             if existing is None and resume is not None:
@@ -196,6 +209,7 @@ async def run_delivery(
             else:
                 existing.status = "running"
                 existing.error = None
+                record_task_delivery_retry()
             persisted_delivery_id = existing.delivery_id
             task.status = "running"
             task.error = None
@@ -216,6 +230,20 @@ async def run_delivery(
                     encoded = jsonable_encoder(raw_result)
                 else:
                     resume_payload = resume.workflow_payload()
+                    if resume.kind == "approval_decision":
+                        waiting_since = await session.scalar(
+                            select(TaskProgressEvent.created_at)
+                            .where(
+                                TaskProgressEvent.task_id == task_id,
+                                TaskProgressEvent.kind == "waiting_approval",
+                            )
+                            .order_by(TaskProgressEvent.created_at.desc())
+                            .limit(1)
+                        )
+                        if waiting_since is not None:
+                            observe_approval_wait(
+                                (utc_now() - waiting_since).total_seconds()
+                            )
                     raw_result = await runner.resume(
                         resume_payload, thread_id=task.thread_id
                     )
@@ -233,6 +261,13 @@ async def run_delivery(
                 task = await session.get(Task, task_id)
                 delivery = await session.get(TaskDelivery, persisted_delivery_id)
                 message = str(error)[:4000] or error.__class__.__name__
+                failure_task_type = task.task_type if task is not None else None
+                record_task_failure(task_type=failure_task_type or "unknown")
+                observe_task_duration(
+                    task_type=failure_task_type or "unknown",
+                    status="failed",
+                    seconds=time.perf_counter() - started,
+                )
                 if task is not None:
                     task.status = "failed"
                     task.error = message
@@ -282,6 +317,11 @@ async def run_delivery(
                 kind=public_status,
                 data={"status": public_status},
             )
+            observe_task_duration(
+                task_type=task.task_type or "unknown",
+                status=public_status,
+                seconds=time.perf_counter() - started,
+            )
             return result
         finally:
             await session.execute(
@@ -319,6 +359,12 @@ async def dispatch_pending(publish: PublishDelivery, *, batch_size: int = 20) ->
                 row.last_error = None
                 row.published_at = utc_now()
                 sent += 1
+        remaining = await session.scalar(
+            select(func.count())
+            .select_from(TaskDispatchOutbox)
+            .where(TaskDispatchOutbox.status == "pending")
+        )
+        set_outbox_pending(int(remaining or 0))
         await session.commit()
     return sent
 

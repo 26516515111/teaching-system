@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from typing import Protocol
 from uuid import UUID, uuid4
 
@@ -32,6 +33,7 @@ from teaching_learning.artifacts.pptx import PptxRenderer
 from teaching_learning.assessments.models import Task
 from teaching_learning.identity.models import User
 from teaching_learning.providers.storage import ObjectStorage
+from teaching_learning.shared.metrics import observe_artifact_export
 from teaching_learning.workflows.content_models import VersionedContent
 
 __all__ = [
@@ -99,7 +101,12 @@ class ArtifactService:
             if existing is not None:
                 artifacts.append(existing)
                 continue
+            render_started = time.perf_counter()
             rendered = self.renderers[artifact_format].render(approved)
+            observe_artifact_export(
+                artifact_format=artifact_format.value,
+                seconds=time.perf_counter() - render_started,
+            )
             if not rendered:
                 raise ValueError("renderer_produced_empty_artifact")
             filename = (

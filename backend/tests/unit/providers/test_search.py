@@ -214,6 +214,6 @@ def test_settings_reject_search_result_limit_above_graph_limit() -> None:
         Settings(
             app_secret_key="not-a-placeholder",
             database_url="postgresql+psycopg://user:pass@localhost/db",
-            redis_url="redis://localhost:6379/0",
+            redis_url="redis://localhost:6393/0",
             search_max_results=4,
         )

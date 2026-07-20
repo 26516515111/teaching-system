@@ -15,6 +15,7 @@ dependencies = [
     "langgraph>=0.2,<1",
     "langgraph-checkpoint-postgres>=3.0.1,<4",
     "pgvector>=0.3,<1",
+    "prometheus-client>=0.24,<1",
     "pydantic-settings>=2.14,<3",
     "pypdf>=5,<7",
     "psycopg[binary]>=3.2,<4",
