@@ -32,6 +32,7 @@ from teaching_learning.knowledge.service import (
     list_documents,
     validate_upload,
 )
+from teaching_learning.providers.runtime import object_storage
 from teaching_learning.providers.storage import LocalObjectStorage, ObjectStorage
 
 router = APIRouter(prefix="/api/courses", tags=["documents"])
@@ -39,7 +40,7 @@ router = APIRouter(prefix="/api/courses", tags=["documents"])
 
 @lru_cache
 def get_object_storage() -> LocalObjectStorage:
-    return LocalObjectStorage(get_settings().storage_root)
+    return object_storage(get_settings())
 
 
 Storage = Annotated[ObjectStorage, Depends(get_object_storage)]

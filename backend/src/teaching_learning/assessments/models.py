@@ -6,7 +6,7 @@ from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import (
     CheckConstraint,
@@ -25,7 +25,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from teaching_learning.db import Base, UUIDTimestampMixin
+from teaching_learning.db import Base, UUIDTimestampMixin, utc_now
 from teaching_learning.identity.models import User, UserRole
 
 if TYPE_CHECKING:
@@ -110,6 +110,37 @@ class Task(UUIDTimestampMixin, Base):
     )
     attempts: Mapped[list[AssessmentAttempt]] = relationship(
         back_populates="task", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class AttemptResumeOutbox(Base):
+    """Transactional request to resume a student graph after scoring."""
+
+    __tablename__ = "attempt_resume_outbox"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'published')",
+            name="ck_attempt_resume_outbox_status",
+        ),
+        Index("ix_attempt_resume_outbox_pending", "status", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    attempt_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey("assessment_attempts.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    task_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False
+    )
+    version_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("content_versions.id", ondelete="RESTRICT"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
     )
 
 

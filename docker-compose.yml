@@ -2,32 +2,111 @@ services:
   postgres:
     image: pgvector/pgvector:pg17
     environment:
-      POSTGRES_DB: teaching_learning_test
-      POSTGRES_PASSWORD: teaching_learning
-      POSTGRES_USER: teaching_learning
+      POSTGRES_DB: ${POSTGRES_DB:-teaching_learning}
+      POSTGRES_USER: ${POSTGRES_USER:-teaching_learning}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-teaching_learning}
     ports:
       - "5432:5432"
     healthcheck:
-      test:
-        - CMD-SHELL
-        - pg_isready -U teaching_learning -d teaching_learning_test
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
-      retries: 12
+      retries: 20
     volumes:
       - postgres_data:/var/lib/postgresql/data
+
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
-      retries: 12
+      retries: 20
     volumes:
       - redis_data:/data
+
+  api:
+    build:
+      context: ./backend
+    environment: &backend_environment
+      APP_ENV: ${APP_ENV:-development}
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-local-mvp-only-change-before-production-2026}
+      FAKE_PROVIDERS: ${FAKE_PROVIDERS:-true}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://teaching_learning:teaching_learning@postgres:5432/teaching_learning}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      STORAGE_ROOT: ${STORAGE_ROOT:-/data/storage}
+      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+      ARTIFACT_FONT_PATH: /opt/teaching-learning/fonts/NotoSansCJKsc-VF.ttf
+    command:
+      - /bin/sh
+      - -ec
+      - >-
+        python -m alembic -c alembic.ini upgrade head &&
+        python -m teaching_learning.seed &&
+        exec uvicorn teaching_learning.main:app --host 0.0.0.0 --port 8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3).read()"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    ports:
+      - "8000:8000"
+    volumes:
+      - storage_data:/data/storage
+
+  worker:
+    build:
+      context: ./backend
+    environment: *backend_environment
+    command:
+      - /bin/sh
+      - -ec
+      - >-
+        exec celery -A teaching_learning.celery_app:celery_app worker -B
+        --loglevel=INFO --hostname=celery@%h
+        --statedb=/tmp/celery.state --schedule=/tmp/celerybeat-schedule
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        ["CMD-SHELL", "celery -A teaching_learning.celery_app:celery_app inspect ping -d celery@$${HOSTNAME} --timeout=5 | grep -q pong"]
+      interval: 10s
+      timeout: 8s
+      retries: 20
+      start_period: 15s
+    volumes:
+      - storage_data:/data/storage
+
+  frontend:
+    build:
+      context: ./frontend
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      # nginx only binds IPv4 0.0.0.0:80; wget resolves localhost to ::1 first, so use 127.0.0.1.
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "8080:80"
 
 volumes:
   postgres_data:
   redis_data:
+  storage_data:

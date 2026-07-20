@@ -13,3 +13,5 @@ dist/
 coverage/
 storage/
 *.log
+backend/.build-assets/*.ttf
+backend/.build-assets/*.tar.bz2

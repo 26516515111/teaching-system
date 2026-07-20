@@ -10,7 +10,7 @@ else
 NPM ?= npm
 endif
 
-.PHONY: check check-backend db-down db-up install-artifacts-env install-backend install-frontend migrate test-smoke
+.PHONY: check check-backend db-down db-up install-artifacts-env install-backend install-frontend migrate mvp-down mvp-seed mvp-up smoke-student smoke-teacher test-smoke
 
 check: check-backend
 
@@ -42,3 +42,18 @@ install-frontend:
 test-smoke:
 	conda run -n $(CONDA_ENV) python -m pytest -c backend/pyproject.toml backend/tests/api/test_health.py
 	$(NPM) --prefix frontend test -- --run
+
+mvp-up:
+	docker compose up -d --build
+
+mvp-seed:
+	docker compose exec api python -m teaching_learning.seed
+
+mvp-down:
+	docker compose down
+
+smoke-teacher:
+	conda run -n $(CONDA_ENV) python scripts/smoke_teacher.py
+
+smoke-student:
+	conda run -n $(CONDA_ENV) python scripts/smoke_student.py

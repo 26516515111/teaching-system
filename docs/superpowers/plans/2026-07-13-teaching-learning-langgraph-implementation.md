@@ -43,8 +43,8 @@ MVP 必须在本地 Compose/Fake Provider 模式下跑通以下真实纵向闭�
 - [x] **MVP-C：完成 Task 14** — 提供任务 API、Celery worker、resume outbox、SSE 和 redelivery-safe 执行。
 - [x] **MVP-D：完成 Task 16** — 在现有 Task 15 前端上接入任务创建、时间线、在线答题、审批、引用与下载。
 - [x] **MVP-E：补齐 Task 17 的 MVP 必需项** — 只先完成会阻止安全本地演示的 Origin/CSRF、权限、稳定错误响应和关键审计事件；其余可观测性随后继续实现。
-- [ ] **MVP-F：完成 Task 18 原型运行面** — Compose、Fake Provider seed、健康检查、最小 README 和两条原型冒烟脚本。
-- [ ] **MVP-G：执行原型冒烟** — 在干净 Compose 数据卷上分别跑通教师和学生旅程，记录命令、关键任务 ID、thread ID、状态转换和产物解析结果。
+- [x] **MVP-F：完成 Task 18 原型运行面** — Compose、Fake Provider seed、健康检查、最小 README 和两条原型冒烟脚本。
+- [x] **MVP-G：执行原型冒烟** — 在干净 Compose 数据卷上分别跑通教师和学生旅程，记录命令、关键任务 ID、thread ID、状态转换和产物解析结果。
 
 ### 4. MVP 阶段轻量验证门禁
 

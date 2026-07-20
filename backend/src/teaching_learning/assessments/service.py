@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from teaching_learning.assessments.models import (
     Answer,
     AssessmentAttempt,
+    AttemptResumeOutbox,
     Exercise,
     ExerciseType,
     ScoringMethod,
@@ -290,6 +291,17 @@ async def submit_attempt(
                 remediation=weakness.remediation,
             )
         )
+    if task.version_id is None:
+        await session.rollback()
+        raise TaskStateError("task_version_missing")
+    session.add(
+        AttemptResumeOutbox(
+            attempt_id=attempt.id,
+            task_id=task.id,
+            version_id=task.version_id,
+            status="pending",
+        )
+    )
     try:
         await session.commit()
     except IntegrityError:

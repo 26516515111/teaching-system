@@ -12,16 +12,30 @@ from langchain_core.runnables import RunnableLambda
 from pydantic import JsonValue
 from sqlalchemy import select, text
 
+import teaching_learning.courses.models  # noqa: F401
+import teaching_learning.knowledge.models  # noqa: F401
 from teaching_learning.approvals.models import Approval, ContentType, ResumeOutboxEvent
 from teaching_learning.approvals.service import create_content_version
-from teaching_learning.assessments.models import Task
+from teaching_learning.artifacts.service import (
+    ArtifactService,
+    SqlAlchemyArtifactRepository,
+)
+from teaching_learning.assessments.models import (
+    AssessmentAttempt,
+    AttemptResumeOutbox,
+    Exercise,
+    ExerciseType,
+    Task,
+)
 from teaching_learning.config import get_settings
 from teaching_learning.db import get_sessionmaker, utc_now
 from teaching_learning.identity.models import User
+from teaching_learning.providers.storage import LocalObjectStorage
 from teaching_learning.tasks.events import (
     ResumeEnvelope,
     append_progress,
     approval_resume_envelope,
+    attempt_resume_envelope,
 )
 from teaching_learning.tasks.models import TaskDelivery, TaskDispatchOutbox
 from teaching_learning.workflows.content_models import (
@@ -70,6 +84,32 @@ class SqlContentPersistence:
                 content=content,
                 parent_version_id=parent_version_id,
             )
+            if content_type is ContentType.STUDENT_REVIEW:
+                existing_exercise = await session.scalar(
+                    select(Exercise.id).where(Exercise.task_id == task_id).limit(1)
+                )
+                if existing_exercise is None:
+                    session.add(
+                        Exercise(
+                            task_id=task_id,
+                            version_id=version.id,
+                            exercise_type=ExerciseType.OBJECTIVE,
+                            prompt=(
+                                "Which statement best summarizes the review material?"
+                            ),
+                            options=[
+                                "The core concept is explained by the course material.",
+                                "The course material contains no useful concept.",
+                            ],
+                            standard_answer=(
+                                "The core concept is explained by the course material."
+                            ),
+                            rubric=None,
+                            knowledge_point="core-concept",
+                            max_score=10,
+                        )
+                    )
+                    await session.commit()
             return version.id
 
 
@@ -216,6 +256,14 @@ async def run_delivery(
                 "needs_attention",
             }:
                 public_status = "completed"
+            completed_version_id = result.get("approved_version_id") or result.get(
+                "version_id"
+            )
+            if public_status == "completed" and isinstance(completed_version_id, str):
+                await ArtifactService(
+                    SqlAlchemyArtifactRepository(session),
+                    LocalObjectStorage(get_settings().storage_root),
+                ).render_approved(UUID(completed_version_id), owner.id)
             task = await session.get(Task, task_id)
             delivery = await session.get(TaskDelivery, persisted_delivery_id)
             assert task is not None and delivery is not None
@@ -299,6 +347,40 @@ async def dispatch_resume_pending(
                 outbox.task_id,
                 uuid4(),
                 approval_resume_envelope(outbox, approval),
+            )
+            outbox.status = "published"
+            sent += 1
+        await session.commit()
+    return sent
+
+
+async def dispatch_attempt_resume_pending(
+    publish: Callable[[UUID, UUID, ResumeEnvelope], None], *, batch_size: int = 20
+) -> int:
+    """Publish scored-attempt resumes from their transactional outbox."""
+
+    sent = 0
+    async with get_sessionmaker()() as session:
+        rows = list(
+            (
+                await session.execute(
+                    select(AttemptResumeOutbox, AssessmentAttempt)
+                    .join(
+                        AssessmentAttempt,
+                        AssessmentAttempt.id == AttemptResumeOutbox.attempt_id,
+                    )
+                    .where(AttemptResumeOutbox.status == "pending")
+                    .order_by(AttemptResumeOutbox.created_at)
+                    .limit(batch_size)
+                    .with_for_update(of=AttemptResumeOutbox, skip_locked=True)
+                )
+            ).tuples()
+        )
+        for outbox, attempt in rows:
+            publish(
+                outbox.task_id,
+                uuid4(),
+                attempt_resume_envelope(attempt, outbox.version_id),
             )
             outbox.status = "published"
             sent += 1

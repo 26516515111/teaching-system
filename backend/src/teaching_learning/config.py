@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import (
+    AliasChoices,
     Field,
     PositiveFloat,
     PositiveInt,
@@ -22,7 +23,11 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     app_secret_key: SecretStr
-    app_environment: Literal["development", "test", "production"] = "development"
+    app_environment: Literal["development", "test", "production"] = Field(
+        default="development",
+        validation_alias=AliasChoices("APP_ENV", "APP_ENVIRONMENT"),
+    )
+    fake_providers: bool = False
     database_url: PostgresDsn
     redis_url: RedisDsn
     storage_root: Path = Path("storage")

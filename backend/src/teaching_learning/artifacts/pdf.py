@@ -41,6 +41,16 @@ def _verified_font_path(prefix: Path) -> Path:
 
 
 def verified_font_path() -> Path:
+    explicit = os.environ.get("ARTIFACT_FONT_PATH")
+    if explicit:
+        font_path = Path(explicit).resolve()
+        try:
+            digest = hashlib.sha256(font_path.read_bytes()).hexdigest()
+        except OSError as error:
+            raise RendererUnavailableError("renderer_unavailable") from error
+        if digest != FONT_SHA256:
+            raise RendererUnavailableError("renderer_unavailable")
+        return font_path
     prefix = os.environ.get("CONDA_PREFIX")
     if not prefix:
         raise RendererUnavailableError("renderer_unavailable")

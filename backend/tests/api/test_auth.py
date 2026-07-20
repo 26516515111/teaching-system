@@ -88,7 +88,11 @@ def test_unknown_user_and_wrong_password_share_response(client: TestClient) -> N
     )
 
     assert unknown.status_code == wrong_password.status_code == 401
-    assert unknown.json() == wrong_password.json()
+    # Problem Details carry a random per-request request_id (Task 17); the
+    # anti-enumeration contract only requires identical observable content.
+    unknown_body = {k: v for k, v in unknown.json().items() if k != "request_id"}
+    wrong_body = {k: v for k, v in wrong_password.json().items() if k != "request_id"}
+    assert unknown_body == wrong_body
 
 
 def test_replayed_refresh_token_revokes_family(client: TestClient) -> None:

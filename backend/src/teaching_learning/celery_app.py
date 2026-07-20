@@ -18,6 +18,12 @@ celery_app.conf.update(
     task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,
     task_track_started=True,
+    beat_schedule={
+        "dispatch-transactional-outboxes": {
+            "task": "teaching_learning.dispatch_outboxes",
+            "schedule": 1.0,
+        }
+    },
 )
 
 
@@ -69,6 +75,7 @@ def dispatch_outboxes() -> int:
 
     from teaching_learning.tasks.events import ResumeEnvelope
     from teaching_learning.workflows.jobs import (
+        dispatch_attempt_resume_pending,
         dispatch_pending,
         dispatch_resume_pending,
     )
@@ -89,6 +96,7 @@ def dispatch_outboxes() -> int:
     async def execute() -> int:
         fresh = await dispatch_pending(publish_task)
         resumes = await dispatch_resume_pending(publish_resume)
-        return fresh + resumes
+        attempts = await dispatch_attempt_resume_pending(publish_resume)
+        return fresh + resumes + attempts
 
     return asyncio.run(execute())
