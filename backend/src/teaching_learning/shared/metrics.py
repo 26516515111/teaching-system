@@ -7,6 +7,7 @@ from typing import Final
 
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
+    CollectorRegistry,
     Counter,
     Gauge,
     Histogram,
@@ -16,58 +17,104 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 METRICS_CONTENT_TYPE: Final[str] = CONTENT_TYPE_LATEST
 
-_http_requests_total = Counter(
-    "teaching_learning_http_requests_total",
-    "HTTP requests handled by the API process.",
-    ("method", "route", "status"),
-)
-_http_request_duration_seconds = Histogram(
-    "teaching_learning_http_request_duration_seconds",
-    "HTTP request latency in seconds.",
-    ("method", "route"),
-)
-_task_dispatches_total = Counter(
-    "teaching_learning_task_dispatches_total",
-    "Tasks handed to the dispatch outbox.",
-    ("task_type",),
-)
-_task_delivery_retries_total = Counter(
-    "teaching_learning_task_delivery_retries_total",
-    "Worker deliveries retried after a failed or ambiguous attempt.",
-)
-_task_failures_total = Counter(
-    "teaching_learning_task_failures_total",
-    "Task deliveries ending in failure.",
-    ("task_type",),
-)
-_task_duration_seconds = Histogram(
-    "teaching_learning_task_duration_seconds",
-    "End-to-end delivery duration in seconds.",
-    ("task_type", "status"),
-)
-_workflow_node_duration_seconds = Histogram(
-    "teaching_learning_workflow_node_duration_seconds",
-    "Workflow node execution time in seconds.",
-    ("node",),
-)
-_model_calls_total = Counter(
-    "teaching_learning_model_calls_total",
-    "External model/provider calls.",
-    ("provider", "operation", "status"),
-)
-_approval_wait_seconds = Histogram(
-    "teaching_learning_approval_wait_seconds",
-    "Time a task spent waiting for an approval decision.",
-)
-_artifact_export_seconds = Histogram(
-    "teaching_learning_artifact_export_seconds",
-    "Artifact rendering time in seconds.",
-    ("artifact_format",),
-)
-_outbox_pending = Gauge(
-    "teaching_learning_outbox_pending",
-    "Pending task dispatch outbox rows.",
-)
+REGISTRY: CollectorRegistry = CollectorRegistry()
+"""Dedicated registry for TeachingLearning metrics, isolated from the global one."""
+
+_http_requests_total: Counter
+_http_request_duration_seconds: Histogram
+_task_dispatches_total: Counter
+_task_delivery_retries_total: Counter
+_task_failures_total: Counter
+_task_duration_seconds: Histogram
+_workflow_node_duration_seconds: Histogram
+_model_calls_total: Counter
+_approval_wait_seconds: Histogram
+_artifact_export_seconds: Histogram
+_outbox_pending: Gauge
+
+
+def _build_metrics(registry: CollectorRegistry) -> None:
+    """(Re)create every metric on the given registry."""
+
+    global _http_requests_total, _http_request_duration_seconds
+    global _task_dispatches_total, _task_delivery_retries_total, _task_failures_total
+    global _task_duration_seconds, _workflow_node_duration_seconds, _model_calls_total
+    global _approval_wait_seconds, _artifact_export_seconds, _outbox_pending
+
+    _http_requests_total = Counter(
+        "teaching_learning_http_requests_total",
+        "HTTP requests handled by the API process.",
+        ("method", "route", "status"),
+        registry=registry,
+    )
+    _http_request_duration_seconds = Histogram(
+        "teaching_learning_http_request_duration_seconds",
+        "HTTP request latency in seconds.",
+        ("method", "route"),
+        registry=registry,
+    )
+    _task_dispatches_total = Counter(
+        "teaching_learning_task_dispatches_total",
+        "Tasks handed to the dispatch outbox.",
+        ("task_type",),
+        registry=registry,
+    )
+    _task_delivery_retries_total = Counter(
+        "teaching_learning_task_delivery_retries_total",
+        "Worker deliveries retried after a failed or ambiguous attempt.",
+        registry=registry,
+    )
+    _task_failures_total = Counter(
+        "teaching_learning_task_failures_total",
+        "Task deliveries ending in failure.",
+        ("task_type",),
+        registry=registry,
+    )
+    _task_duration_seconds = Histogram(
+        "teaching_learning_task_duration_seconds",
+        "End-to-end delivery duration in seconds.",
+        ("task_type", "status"),
+        registry=registry,
+    )
+    _workflow_node_duration_seconds = Histogram(
+        "teaching_learning_workflow_node_duration_seconds",
+        "Workflow node execution time in seconds.",
+        ("node",),
+        registry=registry,
+    )
+    _model_calls_total = Counter(
+        "teaching_learning_model_calls_total",
+        "External model/provider calls.",
+        ("provider", "operation", "status"),
+        registry=registry,
+    )
+    _approval_wait_seconds = Histogram(
+        "teaching_learning_approval_wait_seconds",
+        "Time a task spent waiting for an approval decision.",
+        registry=registry,
+    )
+    _artifact_export_seconds = Histogram(
+        "teaching_learning_artifact_export_seconds",
+        "Artifact rendering time in seconds.",
+        ("artifact_format",),
+        registry=registry,
+    )
+    _outbox_pending = Gauge(
+        "teaching_learning_outbox_pending",
+        "Pending task dispatch outbox rows.",
+        registry=registry,
+    )
+
+
+def reset_metrics() -> None:
+    """Rebuild the dedicated registry with fresh metrics (test isolation hook)."""
+
+    global REGISTRY
+    REGISTRY = CollectorRegistry()
+    _build_metrics(REGISTRY)
+
+
+_build_metrics(REGISTRY)
 
 
 class MetricsMiddleware:
@@ -147,4 +194,4 @@ def set_outbox_pending(count: int) -> None:
 
 
 def render_metrics() -> bytes:
-    return generate_latest()
+    return generate_latest(REGISTRY)

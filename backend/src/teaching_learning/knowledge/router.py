@@ -34,6 +34,8 @@ from teaching_learning.knowledge.service import (
 )
 from teaching_learning.providers.runtime import object_storage
 from teaching_learning.providers.storage import LocalObjectStorage, ObjectStorage
+from teaching_learning.shared.audit import emit_audit_event
+from teaching_learning.shared.problems import get_request_id
 
 router = APIRouter(prefix="/api/courses", tags=["documents"])
 
@@ -89,6 +91,13 @@ async def upload_document(
         data=data,
         storage=storage,
     )
+    emit_audit_event(
+        action="document.upload",
+        outcome="success",
+        actor_id=user.id,
+        request_id=get_request_id(),
+        details={"course_id": str(course_id), "document_id": str(document.id)},
+    )
     return DocumentResponse.model_validate(document)
 
 
@@ -126,4 +135,11 @@ async def remove_document(
     except ForbiddenError as error:
         raise _forbidden(error) from error
     await delete_document(session, document, storage)
+    emit_audit_event(
+        action="document.delete",
+        outcome="success",
+        actor_id=user.id,
+        request_id=get_request_id(),
+        details={"course_id": str(course_id), "document_id": str(document_id)},
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

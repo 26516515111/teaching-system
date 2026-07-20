@@ -30,6 +30,8 @@ from teaching_learning.courses.service import (
     rotate_course_invite,
 )
 from teaching_learning.identity.dependencies import CsrfToken, CurrentUser, DbSession
+from teaching_learning.shared.audit import emit_audit_event
+from teaching_learning.shared.problems import get_request_id
 
 router = APIRouter(prefix="/api/courses", tags=["courses"])
 
@@ -94,6 +96,16 @@ async def join(
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
     response.status_code = (
         status.HTTP_201_CREATED if result.created else status.HTTP_200_OK
+    )
+    emit_audit_event(
+        action="course.join",
+        outcome="success",
+        actor_id=user.id,
+        request_id=get_request_id(),
+        details={
+            "course_id": str(result.membership.course_id),
+            "created": bool(result.created),
+        },
     )
     return MembershipResponse.model_validate(result.membership)
 

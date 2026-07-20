@@ -23,6 +23,8 @@ from teaching_learning.identity.service import (
     revoke_session,
     rotate_session,
 )
+from teaching_learning.shared.audit import emit_audit_event
+from teaching_learning.shared.problems import get_request_id
 
 router = APIRouter(prefix="/api/auth", tags=["identity"])
 
@@ -95,9 +97,21 @@ async def login(request: LoginRequest, response: Response, session: DbSession) -
     try:
         user = await authenticate_user(session, request)
     except InvalidCredentialsError as error:
+        emit_audit_event(
+            action="auth.login",
+            outcome="failure",
+            actor_id=request.login,
+            request_id=get_request_id(),
+        )
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(error)) from error
     tokens = await create_session(session, user)
     _set_session_cookies(response, tokens, new_random_token())
+    emit_audit_event(
+        action="auth.login",
+        outcome="success",
+        actor_id=user.id,
+        request_id=get_request_id(),
+    )
 
 
 @router.post("/refresh", status_code=status.HTTP_204_NO_CONTENT)

@@ -13,6 +13,7 @@ from teaching_learning.shared.metrics import (
     record_task_dispatch,
     record_task_failure,
     render_metrics,
+    reset_metrics,
     set_outbox_pending,
 )
 
@@ -56,6 +57,7 @@ def test_http_middleware_records_status_and_route_template() -> None:
 
 
 def test_business_metric_helpers_render_expected_series() -> None:
+    reset_metrics()
     record_task_dispatch(task_type="teacher_prep")
     record_task_delivery_retry()
     record_task_failure(task_type="student_review")
