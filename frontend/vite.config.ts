@@ -9,5 +9,6 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: "./tests/helpers.tsx",
+    exclude: ["node_modules", "dist", "e2e", "playwright.config.ts"],
   },
 });

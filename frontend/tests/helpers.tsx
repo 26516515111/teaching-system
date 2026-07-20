@@ -101,6 +101,7 @@ export function renderApp({
 }: RenderAppOptions = {}) {
   let currentDocuments = [...documents];
   let documentListRequests = 0;
+  const queryClient = createQueryClient();
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -156,7 +157,15 @@ export function renderApp({
       }
       if (currentTask && url === `/api/tasks/${currentTask.id}`) {
         if (taskStatus !== 200) return problemResponse(taskStatus);
-        return jsonResponse(currentTask);
+        // Reflect the latest cached status so an SSE-driven refetch does not
+        // clobber a status the server has already advanced to.
+        const cached = queryClient.getQueryData<Task>([
+          "tasks",
+          currentTask.id,
+        ]);
+        return jsonResponse(
+          cached ? { ...currentTask, status: cached.status } : currentTask,
+        );
       }
       if (
         currentTask &&
@@ -241,7 +250,6 @@ export function renderApp({
   );
   vi.stubGlobal("fetch", fetchMock);
 
-  const queryClient = createQueryClient();
   const router = createAppRouter({ queryClient, initialEntries });
   const result = render(
     <QueryClientProvider client={queryClient}>

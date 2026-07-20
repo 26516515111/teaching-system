@@ -55,6 +55,16 @@ export function useTaskEvents(taskId: string, enabled = true) {
           void client.invalidateQueries({
             queryKey: ["tasks", taskId, "approval"],
           });
+        // waiting_answer/completed/failed/needs_attention change the read
+        // model (exercises, artifacts, score, version) that the optimistic
+        // status patch does not carry, so refetch the full task detail.
+        if (
+          status === "waiting_answer" ||
+          status === "completed" ||
+          status === "failed" ||
+          status === "needs_attention"
+        )
+          void client.invalidateQueries({ queryKey: ["tasks", taskId] });
       } catch {
         /* Ignore malformed server events. */
       }
