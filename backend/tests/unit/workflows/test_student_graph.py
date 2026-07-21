@@ -8,6 +8,13 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END
 from langgraph.types import Command
 from pydantic import ValidationError
+from tests.factories import (
+    approval_event,
+    scored_attempt,
+    student_input,
+    thread_config,
+)
+from tests.workflow_helpers import FakeStudentReviewPersistence
 
 from teaching_learning.approvals.models import ContentType
 from teaching_learning.workflows.content_models import (
@@ -23,13 +30,6 @@ from teaching_learning.workflows.student_state import (
     ApprovalDecisionEnvelope,
     AttemptScoredEnvelope,
 )
-from tests.factories import (
-    approval_event,
-    scored_attempt,
-    student_input,
-    thread_config,
-)
-from tests.workflow_helpers import FakeStudentReviewPersistence
 
 
 async def _resume_score(  # type: ignore[no-untyped-def]

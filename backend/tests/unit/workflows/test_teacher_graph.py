@@ -7,6 +7,8 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from pydantic import ValidationError
+from tests.factories import approval_event, teacher_input, thread_config
+from tests.workflow_helpers import FakeTeacherMaterialPersistence
 
 from teaching_learning.approvals.models import ContentType
 from teaching_learning.workflows.content_models import (
@@ -22,8 +24,6 @@ from teaching_learning.workflows.teacher_nodes import (
     generate_teacher_content,
     quality_check,
 )
-from tests.factories import approval_event, teacher_input, thread_config
-from tests.workflow_helpers import FakeTeacherMaterialPersistence
 
 
 def teacher_content(

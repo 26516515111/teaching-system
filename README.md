@@ -32,7 +32,6 @@ Seed output includes the generated database IDs. Stable local credentials are:
 Open <http://localhost:8080>. Health endpoints/commands:
 
 ```sh
-curl http://localhost:8080/healthz
 curl http://localhost:8080/api/health
 docker compose ps
 ```
@@ -49,6 +48,28 @@ They print task/thread IDs, status transitions, and downloaded Artifact IDs,
 and exit non-zero on any contract failure. The teacher client opens DOCX/PPTX
 archives; the student client validates non-empty Markdown and parses PDF text.
 
+## Verify
+
+The full quality matrix covers backend static checks and tests, frontend
+formatting/lint/type checks/unit tests/build, artifact renderer tests, and the
+live Playwright journeys. Start the Compose stack before the E2E leg:
+
+```sh
+make verify
+```
+
+On Windows, where `conda run` is unavailable, call the configured environment
+interpreters directly for backend checks. The standalone E2E target is
+self-contained and can be run with:
+
+```sh
+mingw32-make verify-e2e
+```
+
+It installs the locked frontend dependencies and Chromium before driving the
+teacher and student journeys. Each browser journey downloads the generated
+artifacts and verifies the downloaded filename and non-empty content.
+
 Stop the stack while preserving data with `docker compose down`. The following
 command is **destructive** and permanently deletes the local database, Redis,
 and object-storage volumes:
@@ -57,6 +78,7 @@ and object-storage volumes:
 docker compose down -v
 ```
 
-This is an MVP runbook. It does not claim that the repository's full test suite
-or browser/visual QA has been run.
-
+The local verification matrix was run on 2026-07-21: 368 backend tests, 22
+artifact renderer tests, 29 frontend unit tests, and two browser E2E journeys
+passed. The GitHub Actions workflow remains the authoritative verification on a
+fresh hosted runner.

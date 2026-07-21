@@ -1,4 +1,41 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+
+/** Download an artifact through the browser and confirm it contains data. */
+export async function expectArtifactDownload(
+  page: Page,
+  linkName: string,
+  extension: string,
+) {
+  const link = page.getByRole("link", { name: linkName });
+  await expect(link).toBeVisible();
+
+  const downloadPromise = page.waitForEvent("download");
+  await link.click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(
+    new RegExp(`\\.${extension}$`, "i"),
+  );
+
+  const stream = await download.createReadStream();
+  expect(stream).not.toBeNull();
+  let size = 0;
+  for await (const chunk of stream!) {
+    size += chunk.length;
+  }
+  expect(size).toBeGreaterThan(0);
+}
+
+/** Approve content and wait for the accepted API response, not transient UI text. */
+export async function approveTask(page: Page) {
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().includes("/approval") &&
+      response.status() === 202,
+  );
+  await page.getByRole("button", { name: "批准" }).click();
+  await responsePromise;
+}
 
 export const TEACHER = { login: "mvp_teacher", password: "TeacherMvp!2026" };
 export const STUDENT = { login: "mvp_student", password: "StudentMvp!2026" };

@@ -6,6 +6,7 @@ import pytest_asyncio
 from pydantic import ValidationError
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
+from tests.factories import create_waiting_approval_task
 
 from teaching_learning.approvals import service as approval_service
 from teaching_learning.approvals.models import (
@@ -30,7 +31,6 @@ from teaching_learning.workflows.content_models import (
     ContentSection,
     StudentReviewContent,
 )
-from tests.factories import create_waiting_approval_task
 
 
 @pytest_asyncio.fixture(autouse=True)

@@ -141,6 +141,15 @@ jobs:
       - name: Compose logs on failure
         if: failure()
         run: docker compose logs --tail=200
+      - name: Upload Playwright diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-diagnostics
+          path: |
+            frontend/test-results
+            frontend/playwright-report
+          if-no-files-found: ignore
       - name: Tear down stack
         if: always()
         run: docker compose down -v

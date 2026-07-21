@@ -4,6 +4,7 @@ DATABASE_URL ?= postgresql+psycopg://teaching_learning:teaching_learning@localho
 E2E_BASE_URL ?= http://localhost:8080
 
 export DATABASE_URL
+export E2E_BASE_URL
 
 ifeq ($(OS),Windows_NT)
 NPM ?= npm.cmd
@@ -59,7 +60,9 @@ verify-artifacts:
 # @playwright/test install; `npx playwright install --with-deps chromium` is
 # the one-time bootstrap on a fresh Linux machine.
 e2e verify-e2e:
-	E2E_BASE_URL=$(E2E_BASE_URL) $(NPM) --prefix frontend run e2e
+	$(NPM) --prefix frontend ci
+	$(NPM) --prefix frontend exec -- playwright install chromium
+	$(NPM) --prefix frontend run e2e
 
 db-up:
 	docker compose up -d postgres

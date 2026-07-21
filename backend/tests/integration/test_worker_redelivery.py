@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest_asyncio
 from sqlalchemy import func, select, text
+from tests.factories import create_waiting_approval_task
 
 from teaching_learning.approvals.models import ResumeOutboxEvent
 from teaching_learning.approvals.schemas import ApprovalRequest
@@ -18,7 +19,6 @@ from teaching_learning.tasks.events import ResumeEnvelope
 from teaching_learning.tasks.models import TaskDelivery
 from teaching_learning.tasks.service import create_task
 from teaching_learning.workflows.jobs import dispatch_resume_pending, run_delivery
-from tests.factories import create_waiting_approval_task
 
 
 class CountingRunner:

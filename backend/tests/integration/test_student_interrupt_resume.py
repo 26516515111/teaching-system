@@ -2,10 +2,10 @@
 
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
-
-from teaching_learning.workflows.student_graph import build_student_review_graph
 from tests.factories import scored_attempt, student_input, thread_config
 from tests.workflow_helpers import FakeStudentReviewPersistence
+
+from teaching_learning.workflows.student_graph import build_student_review_graph
 
 
 async def test_same_thread_resumes_from_answer_checkpoint_with_new_graph_instance() -> (

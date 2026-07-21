@@ -1,6 +1,12 @@
 import { test, expect } from "@playwright/test";
 
-import { approve, login, openFirstCourse, waitForStatus } from "./helpers";
+import {
+  approveTask,
+  expectArtifactDownload,
+  login,
+  openFirstCourse,
+  waitForStatus,
+} from "./helpers";
 
 test("teacher approves preparation and downloads DOCX/PPTX artifacts", async ({
   page,
@@ -17,9 +23,11 @@ test("teacher approves preparation and downloads DOCX/PPTX artifacts", async ({
 
   await page.waitForURL("**/tasks/**");
   await waitForStatus(page, "等待审批");
-  await approve(page);
+  await approveTask(page);
   await waitForStatus(page, "已完成");
 
   await expect(page.getByRole("link", { name: "下载 DOCX" })).toBeVisible();
   await expect(page.getByRole("link", { name: "下载 PPTX" })).toBeVisible();
+  await expectArtifactDownload(page, "下载 DOCX", "docx");
+  await expectArtifactDownload(page, "下载 PPTX", "pptx");
 });

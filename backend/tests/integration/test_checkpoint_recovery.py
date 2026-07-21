@@ -6,16 +6,16 @@ from uuid import uuid4
 
 import pytest
 from langchain_core.runnables import RunnableLambda
-
-from teaching_learning.workflows.parent_graph import build_parent_graph
-from teaching_learning.workflows.runner import PostgresWorkflowRunner
-from teaching_learning.workflows.student_graph import build_student_review_graph
-from teaching_learning.workflows.teacher_graph import build_teacher_preparation_graph
 from tests.factories import approval_event, scored_attempt
 from tests.workflow_helpers import (
     FakeStudentReviewPersistence,
     FakeTeacherMaterialPersistence,
 )
+
+from teaching_learning.workflows.parent_graph import build_parent_graph
+from teaching_learning.workflows.runner import PostgresWorkflowRunner
+from teaching_learning.workflows.student_graph import build_student_review_graph
+from teaching_learning.workflows.teacher_graph import build_teacher_preparation_graph
 
 
 def _checkpoint_url() -> str:
