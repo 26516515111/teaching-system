@@ -108,9 +108,9 @@ export function CourseListPage() {
       {courses.isPending && <p role="status">正在载入课程…</p>}
       <Problem error={courses.error} />
       {courses.data?.length === 0 && <p>暂无课程。</p>}
-      <ul style={{ display: "grid", gap: "0.75rem", padding: 0 }}>
+      <ul className="course-list">
         {courses.data?.map((course) => (
-          <li key={course.id} className="course-card" style={courseCard}>
+          <li key={course.id} className="course-card">
             <Link to={`/courses/${course.id}`}>
               <strong>{course.name}</strong>
             </Link>
@@ -206,7 +206,7 @@ function LabeledInput({
   minLength?: number;
 }) {
   return (
-    <p style={{ display: "grid", gap: "0.25rem" }}>
+    <p className="field-label">
       <label htmlFor={id}>{label}</label>
       <input id={id} name={name} minLength={minLength} required />
     </p>
@@ -216,10 +216,3 @@ function LabeledInput({
 function text(data: FormData, name: string) {
   return String(data.get(name) ?? "").trim();
 }
-
-const courseCard = {
-  padding: "1rem",
-  border: "1px solid #dbe2ea",
-  borderRadius: "0.5rem",
-  background: "#fff",
-};

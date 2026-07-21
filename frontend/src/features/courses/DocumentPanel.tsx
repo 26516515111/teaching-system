@@ -46,11 +46,9 @@ export function DocumentPanel({
   }
 
   return (
-    <section aria-labelledby="documents-title" style={{ marginTop: "2rem" }}>
+    <section aria-labelledby="documents-title" className="document-panel">
       <div className="document-heading">
-        <h2 id="documents-title" style={{ fontSize: "1.1rem" }}>
-          课程资料
-        </h2>
+        <h2 id="documents-title">课程资料</h2>
         {canManage && (
           <label className="document-upload">
             <span className="icon-label" title="上传课程资料">
@@ -71,16 +69,9 @@ export function DocumentPanel({
       <Problem error={documents.error ?? upload.error ?? remove.error} />
       {documents.isPending && <p role="status">正在载入资料…</p>}
       {documents.data?.length === 0 && <p>暂无课程资料。</p>}
-      <ul style={{ listStyle: "none", padding: 0 }}>
+      <ul className="document-list">
         {documents.data?.map((document) => (
-          <li
-            key={document.id}
-            className="document-row"
-            style={{
-              padding: "0.8rem 0",
-              borderBottom: "1px solid #dbe2ea",
-            }}
-          >
+          <li key={document.id} className="document-row">
             <span className="document-filename">
               {document.original_filename}
             </span>

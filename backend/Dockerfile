@@ -27,6 +27,7 @@ RUN python -m pip install --no-deps . \
       cp /tmp/build-assets/NotoSansCJKsc-VF.ttf /opt/teaching-learning/fonts/; \
     else \
       for url in \
+        "https://mirrors.bfsu.edu.cn/anaconda/cloud/conda-forge/noarch/font-ttf-noto-cjk-2.004-h77eed37_0.tar.bz2" \
         "https://conda.anaconda.org/conda-forge/noarch/font-ttf-noto-cjk-2.004-h77eed37_0.tar.bz2" \
         "https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud/conda-forge/noarch/font-ttf-noto-cjk-2.004-h77eed37_0.tar.bz2"; do \
         curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o /tmp/noto/font.tar.bz2 "$url" && break; \

@@ -6,7 +6,7 @@ import {
   Library,
   LogOut,
 } from "lucide-react";
-import { type CSSProperties, useEffect } from "react";
+import { useEffect } from "react";
 import { Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
 
 import { getSession, logout, type User } from "../api/auth";
@@ -49,15 +49,11 @@ export function AppShell({ user }: { user: User }) {
   });
 
   return (
-    <div className="app-shell" style={styles.shell}>
+    <div className="app-shell">
       <SessionExpiryWatcher />
-      <aside
-        className="app-navigation"
-        style={styles.navigation}
-        aria-label="主导航"
-      >
-        <strong style={styles.brand}>教学工作台</strong>
-        <nav style={styles.navLinks}>
+      <aside className="app-navigation" aria-label="主导航">
+        <strong className="app-brand">教学工作台</strong>
+        <nav className="app-nav-links">
           <NavLink className="icon-label" to="/courses" title="课程">
             <BookOpen size={16} aria-hidden="true" />
             课程
@@ -77,8 +73,8 @@ export function AppShell({ user }: { user: User }) {
         </nav>
       </aside>
 
-      <main style={styles.main}>
-        <header style={styles.header}>
+      <main className="app-main">
+        <header className="app-header">
           <div>
             <small>{user.role === "teacher" ? "教师空间" : "学生空间"}</small>
             <div>{user.display_name}</div>
@@ -98,13 +94,10 @@ export function AppShell({ user }: { user: User }) {
         <Outlet context={{ user } satisfies AppOutletContext} />
       </main>
 
-      <aside
-        className="app-context"
-        style={styles.context}
-        aria-label="上下文面板"
-      >
-        <h2 style={styles.compactHeading}>当前工作</h2>
-        <p style={styles.muted}>选择课程以查看资料和后续任务。</p>
+      <aside className="app-context" aria-label="上下文面板">
+        <p className="context-kicker">WORKSPACE</p>
+        <h2>当前工作</h2>
+        <p className="muted">选择课程以查看资料和后续任务。</p>
       </aside>
     </div>
   );
@@ -148,28 +141,3 @@ function SessionExpiryWatcher() {
 
   return null;
 }
-
-const border = "1px solid #dbe2ea";
-const styles: Record<string, CSSProperties> = {
-  shell: {
-    minHeight: "100vh",
-    color: "#172033",
-    background: "#f5f7fa",
-    fontFamily: "Inter, system-ui, sans-serif",
-  },
-  navigation: { padding: "1.25rem", borderRight: border, background: "#fff" },
-  brand: { display: "block", marginBottom: "2rem" },
-  navLinks: { display: "grid", gap: "0.9rem" },
-  main: { padding: "0 1.5rem 2rem" },
-  header: {
-    minHeight: "4rem",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    borderBottom: border,
-    marginBottom: "1.5rem",
-  },
-  context: { padding: "1.25rem", borderLeft: border, background: "#fff" },
-  compactHeading: { margin: "0 0 0.5rem", fontSize: "1rem" },
-  muted: { color: "#5c667a", fontSize: "0.9rem" },
-};

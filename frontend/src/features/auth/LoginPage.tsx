@@ -65,15 +65,8 @@ export function LoginPage() {
 
 export function AuthFrame({ children }: { children: React.ReactNode }) {
   return (
-    <main
-      style={{
-        maxWidth: "28rem",
-        margin: "8vh auto",
-        padding: "2rem",
-        fontFamily: "Inter, system-ui, sans-serif",
-      }}
-    >
-      <strong>教学工作台</strong>
+    <main className="auth-frame">
+      <strong className="auth-brand">教学工作台</strong>
       {children}
     </main>
   );
@@ -87,7 +80,7 @@ export function Field({
   children: React.ReactNode;
 }) {
   return (
-    <div style={{ display: "grid", gap: "0.35rem", marginBottom: "1rem" }}>
+    <div className="auth-field">
       <label htmlFor={labelToId(label)}>{label}</label>
       {children}
     </div>

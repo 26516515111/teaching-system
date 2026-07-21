@@ -53,6 +53,7 @@ export function ApprovalForm({ versionId, onDecide }: Props) {
       {error && <p role="alert">{error}</p>}
       <div className="action-row">
         <button
+          className="approval-approve"
           type="button"
           disabled={pending || done}
           onClick={(e) => void decide(e, "approved")}
@@ -60,6 +61,7 @@ export function ApprovalForm({ versionId, onDecide }: Props) {
           批准
         </button>
         <button
+          className="approval-reject"
           type="button"
           disabled={pending || done}
           onClick={(e) => void decide(e, "rejected")}
