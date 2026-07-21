@@ -1,0 +1,191 @@
+.app-shell {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr) 18rem;
+}
+
+.app-shell > main {
+  min-width: 0;
+}
+
+.icon-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.course-heading,
+.document-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.course-card {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.course-card > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.document-upload {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.document-file-input {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+}
+
+.document-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.document-filename {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.task-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.task-heading h1 {
+  margin-bottom: 0.25rem;
+}
+.task-heading p {
+  margin-top: 0;
+  color: #5c667a;
+  overflow-wrap: anywhere;
+}
+.task-status {
+  border-radius: 999px;
+  padding: 0.3rem 0.7rem;
+  background: #e7eef8;
+}
+.task-console-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+  min-width: 0;
+}
+.task-pane {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid #dbe2ea;
+  border-radius: 0.5rem;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+.task-pane > h2 {
+  margin-top: 0;
+  font-size: 1.1rem;
+}
+.workflow-timeline {
+  display: grid;
+  gap: 1rem;
+  padding-left: 0;
+  list-style: none;
+}
+.workflow-timeline li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.version-preview section {
+  border-top: 1px solid #eef1f5;
+}
+.exercise-form,
+.approval-form,
+.field-label {
+  display: grid;
+  gap: 0.75rem;
+}
+.exercise-form fieldset {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.exercise-form textarea,
+.approval-form textarea,
+.field-label input,
+.field-label textarea {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+}
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.artifact-list {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+.artifact-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+@media (max-width: 48rem) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-navigation,
+  .app-context {
+    border: 0 !important;
+  }
+
+  .app-navigation {
+    border-bottom: 1px solid #dbe2ea !important;
+  }
+
+  .app-context {
+    border-top: 1px solid #dbe2ea !important;
+  }
+
+  .course-heading,
+  .course-card,
+  .document-heading {
+    align-items: stretch;
+  }
+
+  .course-heading,
+  .document-heading {
+    flex-direction: column;
+  }
+
+  .document-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .task-console-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

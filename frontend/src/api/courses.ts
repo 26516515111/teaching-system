@@ -1,0 +1,90 @@
+import { apiFetch } from "./client";
+
+export interface Course {
+  id: string;
+  teacher_id: string;
+  name: string;
+  subject: string;
+  grade: string;
+}
+
+export interface CreatedCourse extends Course {
+  invite_code: string;
+}
+
+export interface CourseCreateRequest {
+  name: string;
+  subject: string;
+  grade: string;
+}
+
+export interface Membership {
+  id: string;
+  course_id: string;
+  student_id: string;
+  status: "active" | "removed";
+}
+
+export type DocumentState = "pending" | "processing" | "ready" | "failed";
+
+export interface CourseDocument {
+  id: string;
+  course_id: string;
+  uploader_id: string;
+  original_filename: string;
+  mime_type: string;
+  content_hash: string;
+  state: DocumentState;
+  error_summary: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function listCourses(): Promise<Course[]> {
+  return apiFetch<Course[]>("/courses");
+}
+
+export function getCourse(courseId: string): Promise<Course> {
+  return apiFetch<Course>(`/courses/${courseId}`);
+}
+
+export function createCourse(
+  request: CourseCreateRequest,
+): Promise<CreatedCourse> {
+  return apiFetch<CreatedCourse>("/courses", {
+    method: "POST",
+    body: JSON.stringify(request),
+  });
+}
+
+export function joinCourse(inviteCode: string): Promise<Membership> {
+  return apiFetch<Membership>("/courses/join", {
+    method: "POST",
+    body: JSON.stringify({ invite_code: inviteCode }),
+  });
+}
+
+export function listDocuments(courseId: string): Promise<CourseDocument[]> {
+  return apiFetch<CourseDocument[]>(`/courses/${courseId}/documents`);
+}
+
+export function uploadDocument(
+  courseId: string,
+  file: File,
+): Promise<CourseDocument> {
+  const body = new FormData();
+  body.append("file", file);
+  return apiFetch<CourseDocument>(`/courses/${courseId}/documents`, {
+    method: "POST",
+    body,
+  });
+}
+
+export function deleteDocument(
+  courseId: string,
+  documentId: string,
+): Promise<void> {
+  return apiFetch<void>(`/courses/${courseId}/documents/${documentId}`, {
+    method: "DELETE",
+  });
+}
