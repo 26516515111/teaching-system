@@ -4,6 +4,7 @@
 .venv/
 __pycache__/
 .pytest_cache/
+.pytest-*/
 .mypy_cache/
 .ruff_cache/
 htmlcov/
@@ -11,6 +12,7 @@ htmlcov/
 node_modules/
 dist/
 coverage/
+.gradle/
 storage/
 *.log
 backend/.build-assets/*.ttf
