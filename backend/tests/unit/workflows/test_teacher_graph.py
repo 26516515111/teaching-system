@@ -7,8 +7,6 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from pydantic import ValidationError
-from tests.factories import approval_event, teacher_input, thread_config
-from tests.workflow_helpers import FakeTeacherMaterialPersistence
 
 from teaching_learning.approvals.models import ContentType
 from teaching_learning.workflows.content_models import (
@@ -19,11 +17,15 @@ from teaching_learning.workflows.content_models import (
     Slide,
     TeacherMaterialContent,
 )
-from teaching_learning.workflows.teacher_graph import build_teacher_preparation_graph
-from teaching_learning.workflows.teacher_nodes import (
+from teaching_learning.workflows.legacy.teacher_nodes import (
     generate_teacher_content,
     quality_check,
 )
+from teaching_learning.workflows.legacy.teacher_preparation_graph import (
+    build_teacher_preparation_graph,
+)
+from tests.factories import approval_event, teacher_input, thread_config
+from tests.workflow_helpers import FakeTeacherMaterialPersistence
 
 
 def teacher_content(
@@ -154,14 +156,11 @@ def test_quality_check_is_pure_and_checks_all_three_contracts() -> None:
     assert content.model_dump() == before
 
 
-@pytest.mark.parametrize("invalid_sequence", ["reordered", "duplicate_undercovered"])
-def test_quality_rejects_invalid_lesson_slide_sequence(invalid_sequence: str) -> None:
+def test_quality_allows_multiple_slides_for_each_lesson_section() -> None:
     content = teacher_content()
     first_section = content.lesson.sections[0]
     first_slide = content.slides[0]
-    second_heading = (
-        "Guided practice" if invalid_sequence == "reordered" else first_section.heading
-    )
+    second_heading = "Guided practice"
     second_section = LessonSection(
         heading=second_heading,
         body="Students solve a second example.",
@@ -175,19 +174,73 @@ def test_quality_rejects_invalid_lesson_slide_sequence(invalid_sequence: str) ->
         lesson_section=second_heading,
         citations=list(first_slide.citations),
     )
-    slides = (
-        [second_slide, first_slide]
-        if invalid_sequence == "reordered"
-        else [first_slide]
-    )
-    invalid = content.model_copy(
+    extra_slide = first_slide.model_copy(update={"title": "Worked example"})
+    valid = content.model_copy(
         update={
             "lesson": LessonPlan(sections=[first_section, second_section]),
-            "slides": slides,
+            "slides": [second_slide, first_slide, extra_slide],
         }
     )
 
-    assert not quality_check(invalid).lesson_slide_consistent
+    report = quality_check(valid)
+    assert report.lesson_slide_consistent
+    assert report.passed
+
+
+def test_quality_reports_missing_and_unknown_slide_sections() -> None:
+    content = teacher_content()
+    missing = LessonSection(
+        heading="Guided practice",
+        body="Students solve an example.",
+        objectives=list(content.objectives),
+        citations=["course-1"],
+    )
+    unknown_slide = content.slides[0].model_copy(
+        update={"lesson_section": "Unknown section"}
+    )
+    invalid = content.model_copy(
+        update={
+            "lesson": LessonPlan(sections=[*content.lesson.sections, missing]),
+            "slides": [unknown_slide],
+        }
+    )
+
+    report = quality_check(invalid)
+
+    assert "lesson_section_without_slide" in report.issue_codes
+    assert "slide_section_unknown" in report.issue_codes
+    assert report.summary.startswith("草稿质量检查未通过")
+
+
+def test_quality_does_not_accept_blank_or_partial_objective_matches() -> None:
+    content = teacher_content()
+    blank = content.model_copy(update={"objectives": [" "]})
+    partial = content.model_copy(update={"objectives": ["Explain"]})
+
+    assert "objectives_not_covered" in quality_check(blank).issue_codes
+    assert "objectives_not_covered" in quality_check(partial).issue_codes
+
+
+def test_quality_reports_word_and_presentation_density_violations() -> None:
+    content = teacher_content()
+    sparse_section = content.lesson.sections[0].model_copy(update={"body": "简短"})
+    dense_slide = content.slides[0].model_copy(
+        update={"bullets": ["要点" for _ in range(6)]}
+    )
+    long_bullet_slide = content.slides[0].model_copy(update={"bullets": ["要" * 81]})
+    invalid = content.model_copy(
+        update={
+            "lesson": LessonPlan(sections=[sparse_section]),
+            "slides": [dense_slide, long_bullet_slide],
+        }
+    )
+
+    report = quality_check(invalid)
+
+    assert "lesson_section_body_insufficient" in report.issue_codes
+    assert "slide_bullet_count_exceeded" in report.issue_codes
+    assert "slide_bullet_too_long" in report.issue_codes
+    assert not report.passed
 
 
 @pytest.mark.asyncio
@@ -249,6 +302,8 @@ async def test_two_quality_failures_stop_without_persisting_invalid_version() ->
 
     assert result["status"] == "needs_attention"
     assert result["quality_attempts"] == 2
+    assert "objectives_not_covered" in result["quality_issues"]
+    assert result["attention_summary"].startswith("草稿质量检查未通过")
     assert persistence.versions == []
 
 

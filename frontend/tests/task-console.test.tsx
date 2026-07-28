@@ -90,10 +90,16 @@ describe("workflow console", () => {
         (queryClient.getQueryData(["tasks", initial.id]) as Task).status,
       ).toBe("waiting_answer"),
     );
+    act(() => source.emit("queued", { status: "queued" }));
+    await waitFor(() =>
+      expect(
+        (queryClient.getQueryData(["tasks", initial.id]) as Task).status,
+      ).toBe("queued"),
+    );
     act(() => source.emit("status", { status: "not-a-status" }));
     expect(
       (queryClient.getQueryData(["tasks", initial.id]) as Task).status,
-    ).toBe("waiting_answer");
+    ).toBe("queued");
     unmount();
     expect(source.closed).toBe(true);
   });
@@ -107,7 +113,7 @@ describe("workflow console", () => {
       version_id: approval.version.id,
     });
     const user = userEvent.setup();
-    const { fetchMock } = renderApp({
+    const { fetchMock, queryClient } = renderApp({
       user: teacherUser(),
       task: current,
       approval,
@@ -126,6 +132,36 @@ describe("workflow console", () => {
         }),
       ),
     );
+    await waitFor(() =>
+      expect(
+        (queryClient.getQueryData(["tasks", current.id]) as Task).status,
+      ).toBe("queued"),
+    );
+  });
+
+  it("renders wrong-book selection without loading the approval interface", async () => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const current = task("waiting_approval", {
+      task_type: "self_exercise",
+      waiting_reason: "wrong_book_selection_required",
+      action_context: { wrong_question_ids: ["wrong-1", "wrong-2"] },
+    });
+    const { fetchMock } = renderApp({
+      user: studentUser(),
+      task: current,
+      initialEntries: [`/tasks/${current.id}`],
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "自主习题工作流" }),
+    ).toBeVisible();
+    expect(screen.getAllByText("选择要保存的错题").length).toBeGreaterThan(0);
+    expect(screen.getByText(/本次有 2 道错题/)).toBeVisible();
+    expect(
+      fetchMock.mock.calls.some(
+        ([url]) => url === `/api/tasks/${current.id}/approval`,
+      ),
+    ).toBe(false);
   });
 
   it("shows completed references, score, weaknesses, and real download links when supplied", async () => {
@@ -172,6 +208,109 @@ describe("workflow console", () => {
     expect(screen.queryByText(/尚未提供.*接口/)).not.toBeInTheDocument();
   });
 
+  it("submits manual review feedback for a needs-attention task", async () => {
+    FakeEventSource.instances = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const current = task("needs_attention", {
+      error: "模型输出需要人工检查",
+    });
+    const user = userEvent.setup();
+    const { fetchMock, queryClient } = renderApp({
+      user: studentUser(),
+      task: current,
+      initialEntries: [`/tasks/${current.id}`],
+    });
+
+    expect(await screen.findByLabelText("处理建议")).toHaveValue("regenerate");
+    expect(screen.queryByLabelText("补充说明")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "提交并恢复任务" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/tasks/${current.id}/resume`,
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ feedback: "请重新生成并修正已发现的问题。" }),
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        (queryClient.getQueryData(["tasks", current.id]) as Task).status,
+      ).toBe("queued"),
+    );
+    expect(screen.getByText(/正在重新调用 LLM 生成草稿/)).toBeVisible();
+
+    act(() =>
+      FakeEventSource.instances[0].emit("status", {
+        status: "needs_attention",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "提交并恢复任务" }),
+    );
+    await waitFor(() => {
+      const resumeCalls = fetchMock.mock.calls.filter(
+        ([url, options]) =>
+          url === `/api/tasks/${current.id}/resume` &&
+          options?.method === "POST",
+      );
+      expect(resumeCalls).toHaveLength(2);
+      const firstHeaders = new Headers(resumeCalls[0][1]?.headers);
+      const secondHeaders = new Headers(resumeCalls[1][1]?.headers);
+      expect(secondHeaders.get("Idempotency-Key")).not.toBe(
+        firstHeaders.get("Idempotency-Key"),
+      );
+    });
+  });
+
+  it("shows LLM diagnostics and the latest draft before manual recovery", async () => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const current = {
+      ...task("needs_attention", {
+        error: "草稿质量检查未通过：部分课程章节没有对应幻灯片。",
+      }),
+      attention: {
+        stage: "草稿质量检查",
+        llm_invoked: true,
+        llm_attempts: 2,
+        quality_issues: ["lesson_section_without_slide"],
+        summary: "草稿质量检查未通过：部分课程章节没有对应幻灯片。",
+        draft: {
+          audience: "teacher" as const,
+          title: "牛顿第二定律教学设计",
+          objectives: ["解释力、质量与加速度的关系"],
+          lesson: {
+            sections: [
+              {
+                heading: "概念讲解",
+                body: "结合实例讲解 F=ma。",
+                objectives: ["解释力、质量与加速度的关系"],
+                citations: ["course-1"],
+              },
+            ],
+          },
+          slides: [],
+          citations: [
+            { id: "course-1", source: "课程资料", locator: "第 2 页" },
+          ],
+        },
+      },
+    } as Task;
+    renderApp({
+      user: teacherUser(),
+      task: current,
+      initialEntries: [`/tasks/${current.id}`],
+    });
+
+    expect(await screen.findByText("当前处理：草稿质量检查")).toBeVisible();
+    expect(screen.getByText("已调用 LLM：是")).toBeVisible();
+    expect(screen.getByText("草稿生成轮次：2")).toBeVisible();
+    expect(screen.getByText("部分课程章节没有对应幻灯片")).toBeVisible();
+    expect(screen.getByText("牛顿第二定律教学设计")).toBeVisible();
+    expect(screen.getByText("最近一次 LLM 草稿")).toBeVisible();
+  });
+
   it("creates only the task type allowed for the signed-in role", async () => {
     const user = userEvent.setup();
     const course = {
@@ -199,12 +338,14 @@ describe("workflow console", () => {
         expect.objectContaining({
           body: JSON.stringify({
             course_id: course.id,
-            task_type: "teacher_prep",
+            task_type: "lesson_plan",
             input: {
               topic: "牛顿定律",
               source_sections: [
                 { heading: "牛顿定律", body: "力等于质量乘加速度" },
               ],
+              search_enabled: false,
+              search_query: "",
             },
           }),
         }),
@@ -223,5 +364,43 @@ describe("workflow console", () => {
     expect(
       screen.queryByRole("button", { name: "创建备课任务" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows only the inputs required by each teacher exercise source", async () => {
+    const user = userEvent.setup();
+    const course = {
+      id: task().course_id!,
+      teacher_id: teacherUser().id,
+      name: "物理",
+      subject: "物理",
+      grade: "高一",
+    };
+    renderApp({
+      user: teacherUser(),
+      courses: [course],
+      course,
+      initialEntries: [`/courses/${course.id}`],
+    });
+
+    await user.click(
+      await screen.findByRole("button", { name: "创建备课任务" }),
+    );
+    await user.selectOptions(screen.getByLabelText("任务功能"), "teacher_exercise");
+
+    expect(screen.getByLabelText("标准答案")).toBeRequired();
+    expect(screen.queryByLabelText("题目图片")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/资料 ID/)).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("题目来源"), "image");
+    expect(screen.getByLabelText("题目图片")).toBeRequired();
+    expect(screen.getByLabelText("标准答案")).toBeRequired();
+
+    await user.selectOptions(
+      screen.getByLabelText("题目来源"),
+      "course_material",
+    );
+    expect(screen.queryByLabelText("题目图片")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("标准答案")).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/资料 ID/)).toBeVisible();
   });
 });

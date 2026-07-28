@@ -32,6 +32,7 @@ class ResumeEnvelope(BaseModel):
     task_id: UUID
     version_id: UUID
     payload: dict[str, JsonValue]
+    v2_payload: dict[str, JsonValue] | None = None
 
     def workflow_payload(self) -> dict[str, object]:
         return {
@@ -40,6 +41,29 @@ class ResumeEnvelope(BaseModel):
             "task_id": str(self.task_id),
             "version_id": str(self.version_id),
             **self.payload,
+        }
+
+    def v2_workflow_payload(
+        self, *, thread_id: str, actor_id: UUID
+    ) -> dict[str, object]:
+        """Adapt a persisted legacy envelope to the V2 resume-event contract."""
+
+        normalized_thread = thread_id.strip()
+        if not normalized_thread:
+            raise ValueError("thread_id_required")
+        event_type = {
+            "approval_decision": "approval_decision",
+            "attempt_scored": "attempt_scored",
+        }[self.kind]
+        payload = self.v2_payload if self.v2_payload is not None else self.payload
+        return {
+            "event_id": str(self.event_id),
+            "thread_id": normalized_thread,
+            "task_id": str(self.task_id),
+            "version_id": str(self.version_id),
+            "event_type": event_type,
+            "actor_id": str(actor_id),
+            "payload": payload,
         }
 
 
@@ -61,7 +85,10 @@ def approval_resume_envelope(
 
 
 def attempt_resume_envelope(
-    attempt: AssessmentAttempt, version_id: UUID
+    attempt: AssessmentAttempt,
+    version_id: UUID,
+    *,
+    wrong_question_ids: list[UUID] | None = None,
 ) -> ResumeEnvelope:
     return ResumeEnvelope(
         event_id=attempt.id,
@@ -71,6 +98,12 @@ def attempt_resume_envelope(
         payload={
             "error_rate": float(attempt.error_rate),
             "evidence": {"attempt_id": str(attempt.id), "source": "server_scoring"},
+        },
+        v2_payload={
+            "attempt_id": str(attempt.id),
+            "scoring_version": 1,
+            "error_rate": float(attempt.error_rate),
+            "wrong_question_ids": [str(item) for item in (wrong_question_ids or [])],
         },
     )
 

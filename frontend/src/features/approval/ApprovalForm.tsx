@@ -41,13 +41,15 @@ export function ApprovalForm({ versionId, onDecide }: Props) {
   return (
     <form className="approval-form">
       <label>
-        修改反馈
+        修改建议
         <textarea
           aria-label="修改反馈"
           required={feedbackRequired}
           value={feedback}
           disabled={pending || done}
           onChange={(e) => setFeedback(e.target.value)}
+          rows={2}
+          placeholder="仅在要求修改时填写"
         />
       </label>
       {error && <p role="alert">{error}</p>}
@@ -69,7 +71,7 @@ export function ApprovalForm({ versionId, onDecide }: Props) {
           要求修改
         </button>
       </div>
-      {done && <p role="status">审批已提交。</p>}
+      {done && <p role="status">决定已提交，工作流正在继续。</p>}
     </form>
   );
 }

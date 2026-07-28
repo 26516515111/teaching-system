@@ -6,16 +6,20 @@ from uuid import uuid4
 
 import pytest
 from langchain_core.runnables import RunnableLambda
+
+from teaching_learning.workflows.common.runner import PostgresWorkflowRunner
+from teaching_learning.workflows.legacy.parent_graph import build_parent_graph
+from teaching_learning.workflows.legacy.student_review_graph import (
+    build_student_review_graph,
+)
+from teaching_learning.workflows.legacy.teacher_preparation_graph import (
+    build_teacher_preparation_graph,
+)
 from tests.factories import approval_event, scored_attempt
 from tests.workflow_helpers import (
     FakeStudentReviewPersistence,
     FakeTeacherMaterialPersistence,
 )
-
-from teaching_learning.workflows.parent_graph import build_parent_graph
-from teaching_learning.workflows.runner import PostgresWorkflowRunner
-from teaching_learning.workflows.student_graph import build_student_review_graph
-from teaching_learning.workflows.teacher_graph import build_teacher_preparation_graph
 
 
 def _checkpoint_url() -> str:
@@ -120,3 +124,29 @@ async def test_teacher_approval_recovers_in_new_runner_connection() -> None:
     assert approved["status"] == "approved"
     assert approved["final_output"]["status"] == "approved"
     assert len(teacher_persistence.versions) == 1
+
+
+@pytest.mark.asyncio
+async def test_teacher_rejection_recovers_to_a_new_approval_version() -> None:
+    teacher_persistence = FakeTeacherMaterialPersistence()
+    factory = _factory(FakeStudentReviewPersistence(), teacher_persistence)
+    thread_id = f"postgres-teacher-rejection-{uuid4()}"
+
+    async with PostgresWorkflowRunner(_checkpoint_url(), factory) as first_runner:
+        waiting = await first_runner.invoke(
+            profile=_profile("teacher"),
+            task_input=_task_input("teacher_prep"),
+            thread_id=thread_id,
+        )
+    decision = approval_event(
+        "rejected",
+        task_id=waiting["task_id"],
+        version_id=waiting["version_id"],
+        feedback="Add a worked example.",
+    )
+    async with PostgresWorkflowRunner(_checkpoint_url(), factory) as second_runner:
+        revised = await second_runner.resume(decision, thread_id=thread_id)
+
+    assert revised["status"] == "waiting_approval"
+    assert revised["version_id"] != waiting["version_id"]
+    assert len(teacher_persistence.versions) == 2

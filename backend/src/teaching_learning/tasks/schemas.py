@@ -5,19 +5,106 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+    model_validator,
+)
 
 from teaching_learning.approvals.models import ContentType
 from teaching_learning.artifacts.models import ArtifactFormat
 from teaching_learning.workflows.content_models import RoleContent
+
+TaskTypeValue = Literal[
+    "student_review",
+    "teacher_prep",
+    "lesson_plan",
+    "teacher_exercise",
+    "review_material",
+    "teacher_homework",
+    "self_exercise",
+]
+WaitingReason = Literal[
+    "answer_required",
+    "homework_attempt_required",
+    "self_exercise_attempt_required",
+    "approval_required",
+    "review_approval_required",
+    "teacher_confirmation_required",
+    "wrong_book_selection_required",
+]
 
 
 class TaskCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     course_id: UUID
-    task_type: Literal["student_review", "teacher_prep"]
+    task_type: TaskTypeValue
     input: dict[str, JsonValue]
+
+    @model_validator(mode="after")
+    def validate_mode_input(self) -> "TaskCreateRequest":
+        data = self.input
+        if self.task_type in {"teacher_prep", "lesson_plan"}:
+            if not isinstance(data.get("topic"), str):
+                raise ValueError("lesson_topic_required")
+            enabled = data.get("search_enabled", False)
+            query = data.get("search_query", "")
+            if enabled and (not isinstance(query, str) or not query.strip()):
+                raise ValueError("search_query_required")
+        elif self.task_type == "teacher_exercise":
+            source_type = data.get("source_type")
+            if source_type not in {"image", "text", "course_material"}:
+                raise ValueError("invalid_question_source")
+            if source_type == "image" and not data.get("image_uri"):
+                raise ValueError("question_image_required")
+            if source_type == "text" and not data.get("question_text"):
+                raise ValueError("question_text_required")
+            if source_type == "course_material" and not data.get("material_ids"):
+                raise ValueError("exercise_material_required")
+            if source_type in {"image", "text"} and not data.get("teacher_answer"):
+                raise ValueError("teacher_answer_required")
+        elif self.task_type in {"student_review", "review_material"}:
+            if not data.get("material_ids") and not data.get("knowledge_point_ids"):
+                if not data.get("source_sections"):
+                    raise ValueError("review_context_required")
+        elif self.task_type == "teacher_homework":
+            if not data.get("homework_id"):
+                raise ValueError("homework_id_required")
+        elif self.task_type == "self_exercise":
+            if not data.get("material_ids") and not data.get("knowledge_point_ids"):
+                raise ValueError("exercise_context_required")
+            if not data.get("question_types"):
+                raise ValueError("question_types_required")
+        return self
+
+
+class ManualReviewResumeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    feedback: str = Field(max_length=4000)
+
+    @field_validator("feedback")
+    @classmethod
+    def trim_required_feedback(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("manual_review_feedback_required")
+        return value
+
+
+class ManualReviewResumeResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    task_id: UUID
+    actor_id: UUID
+    feedback: str
+    status: Literal["pending", "published"]
+    created_at: datetime
 
 
 class ExerciseResult(BaseModel):
@@ -70,6 +157,21 @@ class TaskResult(BaseModel):
     artifacts: list[ArtifactResult]
 
 
+class TaskAttentionDetail(BaseModel):
+    stage: str
+    llm_invoked: bool
+    llm_attempts: int
+    quality_issues: list[str]
+    summary: str
+    draft: RoleContent | None
+
+
+class TaskActionContext(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    wrong_question_ids: list[UUID] = Field(default_factory=list)
+
+
 class TaskResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -85,4 +187,7 @@ class TaskResponse(BaseModel):
     version_id: UUID | None
     created_at: datetime
     updated_at: datetime
+    waiting_reason: WaitingReason | None = None
+    action_context: TaskActionContext | None = None
     result: TaskResult | None = None
+    attention: TaskAttentionDetail | None = None

@@ -10,14 +10,18 @@ from teaching_learning.providers.search import (
     SearchResult,
     SearchTimeoutError,
 )
-from teaching_learning.workflows.research_graph import build_research_graph
-from teaching_learning.workflows.schemas import (
+from teaching_learning.workflows.common.capabilities.research_graph import (
+    build_research_graph,
+)
+from teaching_learning.workflows.common.capabilities.understanding_graph import (
+    build_understanding_graph,
+)
+from teaching_learning.workflows.common.contracts.schemas import (
     CourseChunk,
     Gap,
     ResearchStatus,
     UserSnapshot,
 )
-from teaching_learning.workflows.understanding_graph import build_understanding_graph
 
 
 def result(url: str, *, title: str = "Source") -> SearchResult:

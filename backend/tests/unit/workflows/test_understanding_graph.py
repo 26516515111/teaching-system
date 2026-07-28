@@ -9,8 +9,13 @@ from teaching_learning.providers.chat import (
     ChatResponseError,
     ChatTimeoutError,
 )
-from teaching_learning.workflows.schemas import CourseChunk, UserSnapshot
-from teaching_learning.workflows.understanding_graph import build_understanding_graph
+from teaching_learning.workflows.common.capabilities.understanding_graph import (
+    build_understanding_graph,
+)
+from teaching_learning.workflows.common.contracts.schemas import (
+    CourseChunk,
+    UserSnapshot,
+)
 
 
 class FakeChat:
@@ -62,6 +67,38 @@ async def test_understanding_returns_valid_structured_outline() -> None:
     assert result["understanding_attempts"] == 1
     assert result["needs_attention"] is False
     assert result["needs_web_research"] is False
+
+
+@pytest.mark.asyncio
+async def test_understanding_derives_context_from_normal_task_input() -> None:
+    chat = FakeChat([output()])
+
+    result = await build_understanding_graph(chat).ainvoke(
+        {
+            "topic": "Newton's second law",
+            "source_sections": [
+                {"heading": "p. 2", "body": "Force equals mass times acceleration."}
+            ],
+            "authenticated_profile": {
+                "grade": "Grade 10",
+                "learning_level": "foundation",
+            },
+        }
+    )
+
+    assert result["needs_attention"] is False
+    assert "Force equals mass" in chat.calls[0][1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_understanding_injects_manual_review_feedback() -> None:
+    chat = FakeChat([output()])
+
+    await build_understanding_graph(chat).ainvoke(
+        valid_state(manual_review_feedback="Keep every equation and retry.")
+    )
+
+    assert "Keep every equation and retry." in chat.calls[0][1]["content"]
 
 
 @pytest.mark.asyncio

@@ -10,7 +10,11 @@ from teaching_learning.approvals.models import ContentType, ContentVersion
 from teaching_learning.approvals.service import create_content_version
 from teaching_learning.assessments.models import Exercise, ExerciseType, Task
 from teaching_learning.identity.models import UserRole
-from teaching_learning.workflows.schemas import CourseChunk, Gap, UserSnapshot
+from teaching_learning.workflows.common.contracts.schemas import (
+    CourseChunk,
+    Gap,
+    UserSnapshot,
+)
 from tests.support import CourseDto, TaskDto
 
 ASSESSMENT_NAMESPACE = UUID("f92c7dee-334e-40b5-952f-c1527935c989")

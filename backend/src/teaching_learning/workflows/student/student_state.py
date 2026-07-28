@@ -1,0 +1,65 @@
+"""Student parent state and supported student workflow modes."""
+
+from __future__ import annotations
+
+import operator
+from typing import Annotated, Literal, TypedDict
+
+from pydantic import JsonValue
+
+StudentMode = Literal["review_material", "teacher_homework", "self_exercise"]
+
+
+class StudentParentState(TypedDict, total=False):
+    role: Literal["student"]
+    task_type: str
+    mode: StudentMode
+    authenticated_profile: dict[str, JsonValue]
+    task_input: dict[str, JsonValue]
+    visited_nodes: Annotated[list[str], operator.add]
+    final_output: dict[str, JsonValue]
+    task_id: str
+    thread_id: str
+    course_id: str
+    actor_id: str
+    learning_goal: str
+    topic: str
+    source_sections: list[dict[str, str]]
+    course_chunks: list[JsonValue]
+    current_information_required: bool
+    outline: JsonValue
+    gaps: list[JsonValue]
+    understanding_attempts: int
+    status: str
+    version_id: str
+    approved_version_id: str | None
+    needs_web_research: bool
+    search_enabled: bool
+    search_query: str
+    search_questions: list[JsonValue]
+    web_sources: list[JsonValue]
+    search_attempts: int
+    research_status: str
+    remediation_round: int
+    revision_count: int
+    high_error_threshold: float
+    error_rate: float
+    scoring_evidence: dict[str, JsonValue]
+    rejection_feedback: str | None
+    manual_review_feedback: str | None
+    processed_event_ids: list[str]
+    resume_valid: bool
+    attention_summary: str | None
+    material_ids: list[str]
+    knowledge_point_ids: list[str]
+    question_types: list[str]
+    difficulty: str
+    question_count: int
+    guidance: list[str]
+    context_chunks: list[JsonValue]
+    questions: list[JsonValue]
+    answers: dict[str, str]
+    homework_id: str
+    available: bool
+    selected_wrong_question_ids: list[str]
+    wrong_question_ids: list[str]

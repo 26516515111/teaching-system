@@ -13,19 +13,19 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from tests.fakes import FakeEmbeddingProvider
 
 from teaching_learning.courses.models import Course
 from teaching_learning.identity.models import User, UserRole
-from teaching_learning.knowledge.ingestion_graph import (
-    IngestionDependencies,
-    build_ingestion_graph,
-    persist_node,
-)
 from teaching_learning.knowledge.models import Document, DocumentChunk, DocumentState
 from teaching_learning.knowledge.parsers import DocumentParseError, TextBlock
 from teaching_learning.providers.embeddings import EMBEDDING_DIMENSION
 from teaching_learning.providers.storage import LocalObjectStorage
+from teaching_learning.workflows.common.capabilities.ingestion_graph import (
+    IngestionDependencies,
+    build_ingestion_graph,
+    persist_node,
+)
+from tests.fakes import FakeEmbeddingProvider
 
 
 def test_import_suppresses_only_upstream_serializer_default_warning() -> None:
@@ -35,7 +35,7 @@ def test_import_suppresses_only_upstream_serializer_default_warning() -> None:
             "-W",
             "always",
             "-c",
-            "import teaching_learning.knowledge.ingestion_graph",
+            "import teaching_learning.workflows.common.capabilities.ingestion_graph",
         ],
         check=True,
         capture_output=True,

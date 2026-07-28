@@ -23,6 +23,7 @@ from teaching_learning.assessments.models import AssessmentAttempt, Task, Weakne
 from teaching_learning.db import get_engine, get_sessionmaker
 from teaching_learning.identity.models import UserRole
 from teaching_learning.main import app
+from teaching_learning.tasks.models import TaskDelivery
 from tests.factories import create_student_task, register_and_login
 
 
@@ -114,6 +115,44 @@ async def test_detail_without_workflow_outputs_has_a_stable_empty_result(
         "score": None,
         "artifacts": [],
     }
+
+
+async def test_waiting_task_exposes_only_its_current_action_capability(
+    student_clients: tuple[TestClient, TestClient],
+) -> None:
+    owner, _ = student_clients
+    owner_id = UUID(owner.get("/api/auth/me").json()["id"])
+    wrong_question_id = uuid4()
+    async with get_sessionmaker()() as session:
+        task = await create_student_task(session, student_id=owner_id)
+        stored = await session.get(Task, task.id)
+        assert stored is not None
+        stored.status = "waiting_approval"
+        session.add(
+            TaskDelivery(
+                delivery_id=uuid4(),
+                task_id=task.id,
+                status="completed",
+                result={
+                    "status": "waiting_approval",
+                    "waiting_reason": "wrong_book_selection_required",
+                    "action_context": {"wrong_question_ids": [str(wrong_question_id)]},
+                    "checkpoint_secret": "must-not-leak",
+                },
+                completed_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+
+    detail = owner.get(f"/api/tasks/{task.id}").json()
+    listed = owner.get("/api/tasks").json()[0]
+
+    for result in (detail, listed):
+        assert result["waiting_reason"] == "wrong_book_selection_required"
+        assert result["action_context"] == {
+            "wrong_question_ids": [str(wrong_question_id)]
+        }
+        assert "checkpoint_secret" not in result
 
 
 async def test_completed_detail_exposes_current_version_latest_score_and_artifacts(

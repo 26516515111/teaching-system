@@ -123,6 +123,9 @@ async def test_teacher_can_only_approve_their_teacher_task(api: ApiActors) -> No
         headers={"Idempotency-Key": "teacher-approval"},
     )
     assert response.status_code == 202, response.text
+    async with get_sessionmaker()() as session:
+        stored_task = await session.get(Task, task.id)
+    assert stored_task is not None and stored_task.status == "queued"
     assert api.other_teacher.get(f"/api/tasks/{task.id}/approval").status_code == 404
 
 

@@ -13,6 +13,9 @@ export function ExerciseForm({ exercises, onSubmit }: Props) {
   const [submitted, setSubmitted] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
+  const answeredCount = exercises.filter((exercise) =>
+    answers[exercise.id]?.trim(),
+  ).length;
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (pending || submitted) return;
@@ -74,9 +77,34 @@ export function ExerciseForm({ exercises, onSubmit }: Props) {
       ))}
       {error && <p role="alert">{error}</p>}
       {submitted && <p role="status">答案已提交，正在评分。</p>}
-      <button type="submit" disabled={pending || submitted}>
-        {pending ? "正在提交…" : "提交答案"}
-      </button>
+      <div className="answer-submit-bar">
+        <div className="answer-progress">
+          <span className="answer-progress-label">
+            <span>作答进度</span>
+            <span aria-hidden="true">
+              {answeredCount}/{exercises.length}
+            </span>
+          </span>
+          <span
+            className="progress-track progress-track-sm"
+            role="progressbar"
+            aria-label="作答进度"
+            aria-valuemin={0}
+            aria-valuemax={exercises.length}
+            aria-valuenow={answeredCount}
+          >
+            <span
+              className="progress-fill"
+              style={{
+                transform: `scaleX(${exercises.length ? answeredCount / exercises.length : 0})`,
+              }}
+            />
+          </span>
+        </div>
+        <button type="submit" disabled={pending || submitted}>
+          {pending ? "正在提交…" : "提交答案"}
+        </button>
+      </div>
     </form>
   );
 }

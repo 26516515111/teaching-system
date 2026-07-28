@@ -180,6 +180,8 @@ RoleContent = Annotated[
 class VersionedContent(StrictContentModel):
     """Unified storage envelope without any Task 10/11 generation behavior."""
 
+    # 版本信封统一承载学生复习或教师材料，content_type 必须和 audience 一致，
+    # 这样持久化层不需要猜测当前版本属于哪种工作流。
     content_type: ContentType
     content: RoleContent
 

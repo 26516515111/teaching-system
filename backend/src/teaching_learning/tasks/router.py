@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, status
+from fastapi import APIRouter, Header, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 
 from teaching_learning.identity.dependencies import CsrfToken, CurrentUser, DbSession
@@ -14,17 +14,28 @@ from teaching_learning.shared.audit import emit_audit_event
 from teaching_learning.shared.metrics import record_task_dispatch
 from teaching_learning.shared.problems import get_request_id
 from teaching_learning.tasks.events import iter_progress_events, sse_message
-from teaching_learning.tasks.schemas import TaskCreateRequest, TaskResponse
+from teaching_learning.tasks.schemas import (
+    ManualReviewResumeRequest,
+    ManualReviewResumeResponse,
+    TaskCreateRequest,
+    TaskResponse,
+)
 from teaching_learning.tasks.service import (
     InvalidRoleTaskError,
+    ManualReviewConflictError,
+    ManualReviewStateError,
     TaskNotFoundError,
     create_task,
     get_owned_task,
     get_owned_task_detail,
     list_owned_tasks,
+    request_manual_review_resume,
 )
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
+IdempotencyKey = Annotated[
+    str, Header(alias="Idempotency-Key", min_length=1, max_length=128)
+]
 
 
 @router.post("", response_model=TaskResponse, status_code=status.HTTP_202_ACCEPTED)
@@ -34,6 +45,7 @@ async def create_task_route(
     user: CurrentUser,
     _csrf: CsrfToken,
 ) -> object:
+    # API 只负责校验身份并创建 outbox；工作流实际执行由 Celery delivery 完成。
     try:
         task = await create_task(
             session,
@@ -72,6 +84,50 @@ async def get_task_route(
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
 
 
+@router.post(
+    "/{task_id}/resume",
+    response_model=ManualReviewResumeResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def resume_needs_attention_task(
+    task_id: UUID,
+    request: ManualReviewResumeRequest,
+    response: Response,
+    session: DbSession,
+    user: CurrentUser,
+    _csrf: CsrfToken,
+    idempotency_key: IdempotencyKey,
+) -> object:
+    idempotency_key = idempotency_key.strip()
+    if not idempotency_key:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_idempotency_key"
+        )
+    try:
+        result = await request_manual_review_resume(
+            session,
+            user,
+            task_id=task_id,
+            feedback=request.feedback,
+            idempotency_key=idempotency_key,
+        )
+    except TaskNotFoundError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+    except (ManualReviewStateError, ManualReviewConflictError) as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    response.status_code = (
+        status.HTTP_202_ACCEPTED if result.created else status.HTTP_200_OK
+    )
+    emit_audit_event(
+        action="task.manual_review.resume",
+        outcome="success",
+        actor_id=user.id,
+        task_id=task_id,
+        request_id=get_request_id(),
+    )
+    return result.outbox
+
+
 @router.get("/{task_id}/events")
 async def stream_task_events(
     task_id: UUID,
@@ -79,6 +135,7 @@ async def stream_task_events(
     user: CurrentUser,
     last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
 ) -> StreamingResponse:
+    # SSE 从 PostgreSQL 回放进度，再使用 Redis 唤醒；Last-Event-ID 支持断线续传。
     try:
         await get_owned_task(session, user, task_id)
     except TaskNotFoundError as error:

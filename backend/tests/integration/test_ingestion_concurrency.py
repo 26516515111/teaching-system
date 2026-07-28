@@ -11,18 +11,18 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import delete, func, select
-from tests.fakes import FakeEmbeddingProvider
 
 from teaching_learning.courses.models import Course
 from teaching_learning.db import get_sessionmaker
 from teaching_learning.identity.models import User, UserRole
-from teaching_learning.knowledge.ingestion_graph import (
-    IngestionDependencies,
-    build_ingestion_graph,
-)
 from teaching_learning.knowledge.models import Document, DocumentChunk, DocumentState
 from teaching_learning.knowledge.parsers import TextBlock
 from teaching_learning.providers.storage import LocalObjectStorage
+from teaching_learning.workflows.common.capabilities.ingestion_graph import (
+    IngestionDependencies,
+    build_ingestion_graph,
+)
+from tests.fakes import FakeEmbeddingProvider
 
 
 class StaticParser:

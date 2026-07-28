@@ -2,23 +2,40 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import AsyncIterator
+from datetime import timedelta
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest_asyncio
 from sqlalchemy import func, select, text
-from tests.factories import create_waiting_approval_task
 
 from teaching_learning.approvals.models import ResumeOutboxEvent
 from teaching_learning.approvals.schemas import ApprovalRequest
 from teaching_learning.approvals.service import approve_content
 from teaching_learning.assessments.models import Task
-from teaching_learning.db import get_engine, get_sessionmaker
+from teaching_learning.courses.models import Course
+from teaching_learning.db import get_engine, get_sessionmaker, utc_now
 from teaching_learning.identity.models import User, UserRole
+from teaching_learning.knowledge.models import Document, DocumentChunk, DocumentState
+from teaching_learning.providers.fake import FakeEmbeddingProvider
+from teaching_learning.providers.storage import LocalObjectStorage
 from teaching_learning.tasks.events import ResumeEnvelope
-from teaching_learning.tasks.models import TaskDelivery
+from teaching_learning.tasks.models import (
+    ManualReviewResumeOutbox,
+    TaskDelivery,
+    TaskDispatchOutbox,
+)
 from teaching_learning.tasks.service import create_task
-from teaching_learning.workflows.jobs import dispatch_resume_pending, run_delivery
+from teaching_learning.workflows import jobs
+from teaching_learning.workflows.jobs import (
+    ManualReviewEnvelope,
+    dispatch_manual_review_resume_pending,
+    dispatch_resume_pending,
+    run_delivery,
+)
+from tests.factories import create_waiting_approval_task
 
 
 class CountingRunner:
@@ -41,7 +58,8 @@ async def clean_worker_tables() -> AsyncIterator[None]:
         await connection.execute(
             text(
                 "TRUNCATE TABLE task_progress_events, task_deliveries, "
-                "task_dispatch_outbox, resume_outbox_events, audit_events, approvals, "
+                "manual_review_resume_outbox, task_dispatch_outbox, "
+                "resume_outbox_events, audit_events, approvals, "
                 "artifacts, exercises, content_versions, tasks, course_memberships, "
                 "courses, refresh_tokens, users CASCADE"
             )
@@ -73,6 +91,105 @@ async def _persist_teacher_task() -> UUID:
             bypass_course_check=True,
         )
         return task.id
+
+
+async def _persist_pending_document(storage: LocalObjectStorage) -> UUID:
+    data = b"Newton's laws connect force, mass, and acceleration."
+    async with get_sessionmaker()() as session:
+        owner = User(
+            email=f"{uuid4()}@example.test",
+            username=f"u_{uuid4().hex[:12]}",
+            password_digest="x",
+            role=UserRole.TEACHER,
+            display_name="Teacher",
+            subject="Physics",
+            teaching_grade="Grade 10",
+            teaching_style="guided",
+        )
+        session.add(owner)
+        await session.flush()
+        course = Course(
+            teacher_id=owner.id,
+            name="Mechanics",
+            subject="Physics",
+            grade="Grade 10",
+            invite_digest=uuid4().hex + uuid4().hex,
+            invite_rotated_at=utc_now(),
+        )
+        session.add(course)
+        await session.flush()
+        document = Document(
+            course_id=course.id,
+            uploader_id=owner.id,
+            original_filename="newton.txt",
+            mime_type="text/plain",
+            content_hash=hashlib.sha256(data).hexdigest(),
+            storage_key=storage.put_bytes("newton.txt", data),
+            state=DocumentState.PENDING,
+        )
+        session.add(document)
+        await session.commit()
+        return document.id
+
+
+async def test_stale_published_queued_task_is_republished_with_same_delivery() -> None:
+    task_id = await _persist_teacher_task()
+    stale_published_at = utc_now() - timedelta(minutes=2)
+    async with get_sessionmaker()() as session:
+        outbox = await session.scalar(
+            select(TaskDispatchOutbox).where(TaskDispatchOutbox.task_id == task_id)
+        )
+        assert outbox is not None
+        delivery_id = outbox.delivery_id
+        outbox.status = "published"
+        outbox.attempts = 1
+        outbox.published_at = stale_published_at
+        await session.commit()
+
+    published: list[tuple[UUID, UUID]] = []
+    sent = await jobs.recover_stale_queued(
+        lambda published_task_id, published_delivery_id: published.append(
+            (published_task_id, published_delivery_id)
+        ),
+        stale_before=utc_now() - timedelta(minutes=1),
+    )
+
+    assert sent == 1
+    assert published == [(task_id, delivery_id)]
+    async with get_sessionmaker()() as session:
+        outbox = await session.scalar(
+            select(TaskDispatchOutbox).where(TaskDispatchOutbox.task_id == task_id)
+        )
+        assert outbox is not None
+        assert outbox.attempts == 2
+        assert outbox.published_at is not None
+        assert outbox.published_at > stale_published_at
+
+
+async def test_pending_document_is_processed_by_background_worker(
+    tmp_path: Path,
+) -> None:
+    storage = LocalObjectStorage(tmp_path)
+    document_id = await _persist_pending_document(storage)
+
+    processed = await jobs.process_pending_documents(
+        storage=storage,
+        embedding_provider=FakeEmbeddingProvider(),
+    )
+
+    assert processed == 1
+    async with get_sessionmaker()() as session:
+        document = await session.get(Document, document_id)
+        assert document is not None
+        assert document.state == DocumentState.READY
+        assert (
+            await session.scalar(
+                select(func.count(DocumentChunk.id)).where(
+                    DocumentChunk.document_id == document_id
+                )
+            )
+            or 0
+        ) > 0
 
 
 async def test_duplicate_delivery_returns_existing_result_without_rerunning() -> None:
@@ -113,6 +230,86 @@ async def test_duplicate_resume_event_is_consumed_once_and_feedback_survives() -
     assert first == second
     assert runner.resumes == 1
     assert first["resume_payload"]["feedback"] == "add worked examples"
+
+
+async def test_duplicate_manual_review_event_reinvokes_once_with_feedback() -> None:
+    task_id = await _persist_teacher_task()
+    async with get_sessionmaker()() as session:
+        session.add(
+            TaskDelivery(
+                delivery_id=uuid4(),
+                task_id=task_id,
+                status="completed",
+                result={
+                    "status": "needs_attention",
+                    "quality_issues": ["lesson_section_without_slide"],
+                    "attention_summary": "草稿质量检查未通过。",
+                },
+                completed_at=utc_now(),
+            )
+        )
+        await session.commit()
+
+    class CapturingRunner(CountingRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.task_inputs: list[dict[str, object]] = []
+
+        async def invoke(self, **kwargs: object) -> dict[str, object]:
+            self.invocations += 1
+            self.task_inputs.append(dict(kwargs["task_input"]))  # type: ignore[arg-type]
+            return {"status": "completed"}
+
+    runner = CapturingRunner()
+    manual_review = ManualReviewEnvelope(
+        event_id=uuid4(), feedback="Keep the equations and regenerate."
+    )
+
+    first = await run_delivery(
+        task_id, uuid4(), runner=runner, manual_review=manual_review
+    )
+    second = await run_delivery(
+        task_id, uuid4(), runner=runner, manual_review=manual_review
+    )
+
+    assert first == second
+    assert runner.invocations == 1
+    assert runner.resumes == 0
+    assert runner.task_inputs[0]["manual_review_feedback"] == manual_review.feedback
+    assert runner.task_inputs[0]["quality_attempts"] == 0
+    assert runner.task_inputs[0]["quality_issues"] == []
+    assert runner.task_inputs[0]["attention_summary"] is None
+    assert runner.task_inputs[0]["quality_feedback"] == [
+        "lesson_section_without_slide"
+    ]
+
+
+async def test_manual_review_dispatcher_publishes_persisted_feedback() -> None:
+    task_id = await _persist_teacher_task()
+    async with get_sessionmaker()() as session:
+        outbox = ManualReviewResumeOutbox(
+            task_id=task_id,
+            actor_id=(await session.get(Task, task_id)).owner_id,  # type: ignore[union-attr]
+            feedback="Check citations.",
+            idempotency_key="manual-dispatch",
+            request_hash="a" * 64,
+            status="pending",
+        )
+        session.add(outbox)
+        await session.commit()
+        event_id = outbox.id
+
+    published: list[tuple[UUID, ManualReviewEnvelope]] = []
+    sent = await dispatch_manual_review_resume_pending(
+        lambda published_task_id, _delivery_id, envelope: published.append(
+            (published_task_id, envelope)
+        )
+    )
+
+    assert sent == 1
+    assert published == [
+        (task_id, ManualReviewEnvelope(event_id=event_id, feedback="Check citations."))
+    ]
 
 
 async def test_dispatcher_loads_feedback_without_outbox_copy() -> None:

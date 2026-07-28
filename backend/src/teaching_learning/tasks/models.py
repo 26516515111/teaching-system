@@ -50,6 +50,40 @@ class TaskDispatchOutbox(Base):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ManualReviewResumeOutbox(Base):
+    """A durable request to rerun a terminal task with human feedback."""
+
+    __tablename__ = "manual_review_resume_outbox"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'published')",
+            name="ck_manual_review_resume_outbox_status",
+        ),
+        UniqueConstraint(
+            "task_id",
+            "actor_id",
+            "idempotency_key",
+            name="uq_manual_review_resume_idempotency",
+        ),
+        Index("ix_manual_review_resume_pending", "status", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    task_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    feedback: Mapped[str] = mapped_column(Text, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
 class TaskDelivery(Base):
     """One uniquely identified worker delivery or resume event result."""
 

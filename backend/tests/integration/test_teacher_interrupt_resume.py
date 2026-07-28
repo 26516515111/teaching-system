@@ -2,11 +2,13 @@
 
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
+
+from teaching_learning.workflows.legacy.teacher_preparation_graph import (
+    build_teacher_preparation_graph,
+)
 from tests.factories import approval_event, teacher_input, thread_config
 from tests.unit.workflows.test_teacher_graph import sequence_generator, teacher_content
 from tests.workflow_helpers import FakeTeacherMaterialPersistence
-
-from teaching_learning.workflows.teacher_graph import build_teacher_preparation_graph
 
 
 async def test_same_thread_resumes_approval_with_new_graph_instance() -> None:

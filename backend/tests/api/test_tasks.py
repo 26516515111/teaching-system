@@ -4,16 +4,21 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
 from contextlib import ExitStack
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 
+from teaching_learning.assessments.models import Task
 from teaching_learning.db import get_engine, get_sessionmaker
 from teaching_learning.main import app
-from teaching_learning.tasks.models import TaskDispatchOutbox
+from teaching_learning.tasks.models import (
+    ManualReviewResumeOutbox,
+    TaskDelivery,
+    TaskDispatchOutbox,
+)
 from tests.factories import create_course, register_and_login
 from tests.support import ApiActors
 
@@ -28,7 +33,8 @@ async def clean_task_tables() -> AsyncIterator[None]:
                 await connection.execute(
                     text(
                         "TRUNCATE TABLE task_progress_events, task_deliveries, "
-                        "task_dispatch_outbox, resume_outbox_events, audit_events, "
+                        "manual_review_resume_outbox, task_dispatch_outbox, "
+                        "resume_outbox_events, audit_events, "
                         "approvals, artifacts, exercises, content_versions, tasks, "
                         "course_memberships, courses, refresh_tokens, users CASCADE"
                     )
@@ -148,3 +154,140 @@ def test_create_requires_authentication_and_matching_csrf(api: ApiActors) -> Non
         assert response.status_code == 403
     finally:
         api.teacher.headers["X-CSRF-Token"] = token
+
+
+async def test_owner_can_idempotently_resume_needs_attention_with_feedback(
+    api: ApiActors,
+) -> None:
+    course = create_course(api.teacher)
+    created = api.teacher.post("/api/tasks", json=_teacher_payload(course.id))
+    task_id = UUID(created.json()["id"])
+    async with get_sessionmaker()() as session:
+        task = await session.get(Task, task_id)
+        assert task is not None
+        task.status = "needs_attention"
+        await session.commit()
+
+    headers = {"Idempotency-Key": "manual-review-1"}
+    payload = {"feedback": "  Check the source citations and retry.  "}
+    first = api.teacher.post(
+        f"/api/tasks/{task_id}/resume", json=payload, headers=headers
+    )
+    replay = api.teacher.post(
+        f"/api/tasks/{task_id}/resume", json=payload, headers=headers
+    )
+
+    assert first.status_code == 202, first.text
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["id"] == first.json()["id"]
+    assert first.json()["feedback"] == "Check the source citations and retry."
+    assert api.other_teacher.post(
+        f"/api/tasks/{task_id}/resume",
+        json={"feedback": "try again"},
+        headers={"Idempotency-Key": "other-user"},
+    ).status_code == 404
+    conflict = api.teacher.post(
+        f"/api/tasks/{task_id}/resume",
+        json={"feedback": "different"},
+        headers=headers,
+    )
+    assert conflict.status_code == 409
+    async with get_sessionmaker()() as session:
+        outboxes = list(
+            await session.scalars(
+                select(ManualReviewResumeOutbox).where(
+                    ManualReviewResumeOutbox.task_id == task_id
+                )
+            )
+        )
+        stored_task = await session.get(Task, task_id)
+    assert len(outboxes) == 1
+    assert outboxes[0].status == "pending"
+    assert stored_task is not None and stored_task.status == "queued"
+
+
+async def test_needs_attention_detail_exposes_latest_llm_diagnostics(
+    api: ApiActors,
+) -> None:
+    course = create_course(api.teacher)
+    created = api.teacher.post("/api/tasks", json=_teacher_payload(course.id))
+    task_id = UUID(created.json()["id"])
+    draft = {
+        "audience": "teacher",
+        "title": "牛顿第二定律教学设计",
+        "objectives": ["解释力、质量与加速度的关系"],
+        "lesson": {
+            "sections": [{
+                "heading": "概念讲解",
+                "body": "结合实例讲解 F=ma。",
+                "objectives": ["解释力、质量与加速度的关系"],
+                "citations": ["course-1"],
+            }]
+        },
+        "slides": [{
+            "title": "公式与含义",
+            "bullets": ["F=ma"],
+            "speaker_notes": "引导学生比较不同质量物体。",
+            "lesson_section": "概念讲解",
+            "citations": ["course-1"],
+        }],
+        "citations": [{
+            "id": "course-1", "source": "课程资料", "locator": "第 2 页"
+        }],
+    }
+    async with get_sessionmaker()() as session:
+        task = await session.get(Task, task_id)
+        assert task is not None
+        task.status = "needs_attention"
+        task.error = "草稿质量检查未通过：部分课程章节没有对应幻灯片。"
+        session.add(TaskDelivery(
+            delivery_id=uuid4(),
+            task_id=task_id,
+            status="completed",
+            result={
+                "status": "needs_attention",
+                "quality_attempts": 2,
+                "quality_issues": ["lesson_section_without_slide"],
+                "attention_summary": task.error,
+                "draft_content": draft,
+            },
+        ))
+        await session.commit()
+
+    response = api.teacher.get(f"/api/tasks/{task_id}")
+
+    assert response.status_code == 200, response.text
+    attention = response.json()["attention"]
+    assert attention["stage"] == "草稿质量检查"
+    assert attention["llm_invoked"] is True
+    assert attention["llm_attempts"] == 2
+    assert attention["quality_issues"] == ["lesson_section_without_slide"]
+    assert attention["summary"].startswith("草稿质量检查未通过")
+    assert attention["draft"]["title"] == "牛顿第二定律教学设计"
+
+
+def test_manual_resume_validates_state_feedback_and_csrf(api: ApiActors) -> None:
+    course = create_course(api.teacher)
+    created = api.teacher.post("/api/tasks", json=_teacher_payload(course.id))
+    task_id = created.json()["id"]
+    headers = {"Idempotency-Key": "manual-review-invalid"}
+
+    assert api.teacher.post(
+        f"/api/tasks/{task_id}/resume",
+        json={"feedback": "retry"},
+        headers=headers,
+    ).status_code == 409
+    assert api.teacher.post(
+        f"/api/tasks/{task_id}/resume",
+        json={"feedback": "   "},
+        headers=headers,
+    ).status_code == 422
+    csrf = api.teacher.headers.pop("X-CSRF-Token")
+    try:
+        assert api.teacher.post(
+            f"/api/tasks/{task_id}/resume",
+            json={"feedback": "retry"},
+            headers=headers,
+        ).status_code == 403
+    finally:
+        api.teacher.headers["X-CSRF-Token"] = csrf

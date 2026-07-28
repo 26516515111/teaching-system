@@ -9,8 +9,23 @@ export type TaskStatus =
   | "completed"
   | "failed"
   | "needs_attention";
-export type TaskType = "student_review" | "teacher_prep";
-export type ArtifactFormat = "markdown" | "pdf" | "docx" | "pptx";
+export type TaskType =
+  | "student_review"
+  | "teacher_prep"
+  | "lesson_plan"
+  | "teacher_exercise"
+  | "review_material"
+  | "teacher_homework"
+  | "self_exercise";
+export type WaitingReason =
+  | "answer_required"
+  | "homework_attempt_required"
+  | "self_exercise_attempt_required"
+  | "approval_required"
+  | "review_approval_required"
+  | "teacher_confirmation_required"
+  | "wrong_book_selection_required";
+export type ArtifactFormat = "markdown" | "pdf" | "docx";
 
 export interface Exercise {
   id: string;
@@ -77,6 +92,14 @@ export interface TaskResult {
   score?: Score;
   artifacts?: Artifact[];
 }
+export interface TaskAttention {
+  stage: string;
+  llm_invoked: boolean;
+  llm_attempts: number;
+  quality_issues: string[];
+  summary: string;
+  draft: RoleContent | null;
+}
 
 export interface Task {
   id: string;
@@ -91,7 +114,10 @@ export interface Task {
   version_id: string | null;
   created_at: string;
   updated_at: string;
+  waiting_reason: WaitingReason | null;
+  action_context: { wrong_question_ids: string[] } | null;
   result?: TaskResult | null;
+  attention?: TaskAttention | null;
 }
 export interface ApprovalView {
   version: ContentVersion;
@@ -117,6 +143,14 @@ export interface Attempt {
   total_score: string;
   total_possible: string;
   error_rate: string;
+}
+export interface ManualReviewResume {
+  id: string;
+  task_id: string;
+  actor_id: string;
+  feedback: string;
+  status: "pending" | "published";
+  created_at: string;
 }
 
 export function createTask(
@@ -164,6 +198,18 @@ export function decideApproval(
       decision,
       ...(feedback ? { feedback } : {}),
     }),
+  });
+}
+
+export function resumeTask(
+  taskId: string,
+  feedback: string,
+  idempotencyKey: string,
+) {
+  return apiFetch<ManualReviewResume>(`/tasks/${taskId}/resume`, {
+    method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify({ feedback }),
   });
 }
 

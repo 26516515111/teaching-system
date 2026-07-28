@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from copy import deepcopy
 from types import TracebackType
-from typing import Any, Self, cast
+from typing import Any, Literal, Self
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Command
 from pydantic import JsonValue, TypeAdapter
 
-from teaching_learning.workflows.state import ParentState, validate_parent_invocation
+from teaching_learning.workflows.common.contracts.context import WorkflowInvocation
+from teaching_learning.workflows.common.runtime import (
+    CompiledWorkflowRuntime,
+    GraphFactory,
+    WorkflowRuntime,
+)
 
 _JSON: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 
@@ -27,7 +31,7 @@ def thread_config(thread_id: str) -> dict[str, dict[str, str]]:
 
 def snapshot_invocation(
     profile: dict[str, object], task_input: dict[str, object]
-) -> ParentState:
+) -> dict[str, Any]:
     """Copy and validate authenticated identity plus caller task input once."""
 
     profile_snapshot = _JSON.validate_python(deepcopy(profile))
@@ -36,17 +40,25 @@ def snapshot_invocation(
         raise ValueError("invalid_role_task")
     role = profile_snapshot.get("role")
     task_type = task_snapshot.get("task_type")
-    state = cast(
-        ParentState,
-        {
-            **task_snapshot,
-            "role": role,
-            "task_type": task_type,
-            "authenticated_profile": profile_snapshot,
-            "task_input": task_snapshot,
-        },
-    )
-    validate_parent_invocation(state)
+    state = {
+        **task_snapshot,
+        "role": role,
+        "task_type": task_type,
+        "authenticated_profile": profile_snapshot,
+        "task_input": task_snapshot,
+    }
+    try:
+        invocation = WorkflowInvocation.model_validate(
+            {
+                "role": role,
+                "task_type": task_type,
+                "authenticated_profile": profile_snapshot,
+                "task_input": task_snapshot,
+            }
+        )
+        invocation.validate_profile_role()
+    except (TypeError, ValueError) as error:
+        raise ValueError("invalid_role_task") from error
     return state
 
 
@@ -62,14 +74,14 @@ class WorkflowRunner:
         profile: dict[str, object],
         task_input: dict[str, object],
         thread_id: str,
-    ) -> ParentState:
+    ) -> dict[str, Any]:
         state = snapshot_invocation(profile, task_input)
         result = await self._graph.ainvoke(state, config=thread_config(thread_id))
         return _surface_interrupt(result)
 
     async def resume(
         self, resume_payload: dict[str, object], *, thread_id: str
-    ) -> ParentState:
+    ) -> dict[str, Any]:
         payload = _JSON.validate_python(deepcopy(resume_payload))
         result = await self._graph.ainvoke(
             Command(resume=payload), config=thread_config(thread_id)
@@ -77,10 +89,10 @@ class WorkflowRunner:
         return _surface_interrupt(result)
 
 
-def _surface_interrupt(result: ParentState) -> ParentState:
+def _surface_interrupt(result: dict[str, Any]) -> dict[str, Any]:
     """Expose a nested subgraph wait as the parent task's public status."""
 
-    raw_result = cast(dict[str, Any], result)
+    raw_result = result
     interrupts = raw_result.get("__interrupt__")
     if not interrupts:
         return result
@@ -90,7 +102,12 @@ def _surface_interrupt(result: ParentState) -> ParentState:
         return result
     status_by_kind = {
         "answer_required": "waiting_answer",
+        "homework_attempt_required": "waiting_answer",
+        "self_exercise_attempt_required": "waiting_answer",
         "approval_required": "waiting_approval",
+        "review_approval_required": "waiting_approval",
+        "teacher_confirmation_required": "waiting_approval",
+        "wrong_book_selection_required": "waiting_approval",
     }
     kind = value.get("kind")
     status = status_by_kind.get(kind) if isinstance(kind, str) else None
@@ -99,29 +116,44 @@ def _surface_interrupt(result: ParentState) -> ParentState:
     surfaced = dict(raw_result)
     surfaced.pop("__interrupt__", None)
     surfaced["status"] = status
+    surfaced["waiting_reason"] = kind
     for key in ("task_id", "version_id"):
         if isinstance(value.get(key), str):
             surfaced[key] = value[key]
-    return cast(ParentState, surfaced)
-
-
-GraphFactory = Callable[[AsyncPostgresSaver], Any]
+    wrong_question_ids = value.get("wrong_question_ids")
+    if (
+        kind == "wrong_book_selection_required"
+        and isinstance(wrong_question_ids, list)
+        and all(isinstance(item, str) for item in wrong_question_ids)
+    ):
+        surfaced["action_context"] = {
+            "wrong_question_ids": wrong_question_ids,
+        }
+    return surfaced
 
 
 class PostgresWorkflowRunner:
     """Own one PostgreSQL saver connection and close it deterministically."""
 
-    def __init__(self, connection_string: str, graph_factory: GraphFactory) -> None:
+    def __init__(
+        self,
+        connection_string: str,
+        runtime: WorkflowRuntime | GraphFactory,
+    ) -> None:
         self._connection_string = connection_string
-        self._graph_factory = graph_factory
+        self._runtime = (
+            runtime
+            if isinstance(runtime, WorkflowRuntime)
+            else WorkflowRuntime.legacy(runtime)
+        )
         self._manager: Any | None = None
-        self._runner: WorkflowRunner | None = None
+        self._compiled_runtime: CompiledWorkflowRuntime | None = None
 
     async def __aenter__(self) -> Self:
         self._manager = AsyncPostgresSaver.from_conn_string(self._connection_string)
         saver = await self._manager.__aenter__()
         await saver.setup()
-        self._runner = WorkflowRunner(self._graph_factory(saver))
+        self._compiled_runtime = self._runtime.compile(saver)
         return self
 
     async def __aexit__(
@@ -134,13 +166,19 @@ class PostgresWorkflowRunner:
             if self._manager is not None:
                 await self._manager.__aexit__(exc_type, exc_value, traceback)
         finally:
-            self._runner = None
+            self._compiled_runtime = None
             self._manager = None
 
-    def _require_runner(self) -> WorkflowRunner:
-        if self._runner is None:
+    def _require_runtime(self) -> CompiledWorkflowRuntime:
+        if self._compiled_runtime is None:
             raise RuntimeError("runner_not_open")
-        return self._runner
+        return self._compiled_runtime
+
+    def _runner(
+        self, role: str | None, architecture_version: int | None
+    ) -> WorkflowRunner:
+        graph = self._require_runtime().graph(role, architecture_version)
+        return WorkflowRunner(graph)
 
     async def invoke(
         self,
@@ -148,12 +186,26 @@ class PostgresWorkflowRunner:
         profile: dict[str, object],
         task_input: dict[str, object],
         thread_id: str,
-    ) -> ParentState:
-        return await self._require_runner().invoke(
+    ) -> dict[str, Any]:
+        role = profile.get("role")
+        raw_version = task_input.get("workflow_architecture_version")
+        architecture_version = raw_version if isinstance(raw_version, int) else None
+        selected_runner = self._runner(
+            role if isinstance(role, str) else None,
+            architecture_version,
+        )
+        return await selected_runner.invoke(
             profile=profile, task_input=task_input, thread_id=thread_id
         )
 
     async def resume(
-        self, resume_payload: dict[str, object], *, thread_id: str
-    ) -> ParentState:
-        return await self._require_runner().resume(resume_payload, thread_id=thread_id)
+        self,
+        resume_payload: dict[str, object],
+        *,
+        thread_id: str,
+        role: Literal["student", "teacher"] | None = None,
+        architecture_version: int | None = None,
+    ) -> dict[str, Any]:
+        return await self._runner(role, architecture_version).resume(
+            resume_payload, thread_id=thread_id
+        )

@@ -6,7 +6,7 @@ import { RouterProvider } from "react-router-dom";
 import { afterEach, vi } from "vitest";
 
 import type { User } from "../src/api/auth";
-import type { Course, CourseDocument } from "../src/api/courses";
+import type { Course, CourseAnalytics, CourseDocument } from "../src/api/courses";
 import type { Task, TaskStatus } from "../src/api/tasks";
 import { createAppRouter } from "../src/app/router";
 import { createQueryClient } from "../src/app/queryClient";
@@ -19,11 +19,14 @@ interface RenderAppOptions {
   joinStatus?: number;
   course?: Course;
   courseStatus?: number;
+  analytics?: CourseAnalytics;
+  analyticsStatus?: number;
   documents?: CourseDocument[];
   documentSnapshots?: CourseDocument[][];
   documentsStatus?: number;
   initialEntries?: string[];
   task?: Task;
+  tasks?: Task[];
   taskStatus?: number;
   approval?: unknown;
   attempt?: unknown;
@@ -46,6 +49,13 @@ export function task(
     version_id: null,
     created_at: "2026-07-18T08:00:00Z",
     updated_at: "2026-07-18T08:01:00Z",
+    waiting_reason:
+      status === "waiting_answer"
+        ? "answer_required"
+        : status === "waiting_approval"
+          ? "approval_required"
+          : null,
+    action_context: null,
     ...overrides,
   };
 }
@@ -90,11 +100,14 @@ export function renderApp({
   joinStatus = 201,
   course,
   courseStatus = 200,
+  analytics,
+  analyticsStatus = 200,
   documents = [],
   documentSnapshots,
   documentsStatus = 200,
   initialEntries = ["/courses"],
   task: currentTask,
+  tasks = currentTask ? [currentTask] : [],
   taskStatus = 200,
   approval,
   attempt,
@@ -155,6 +168,9 @@ export function renderApp({
       if (url === "/api/tasks" && method === "POST") {
         return jsonResponse(currentTask ?? task("queued"), 202);
       }
+      if (url === "/api/tasks" && method === "GET") {
+        return jsonResponse(tasks);
+      }
       if (currentTask && url === `/api/tasks/${currentTask.id}`) {
         if (taskStatus !== 200) return problemResponse(taskStatus);
         // Reflect the latest cached status so an SSE-driven refetch does not
@@ -187,6 +203,41 @@ export function renderApp({
         method === "POST"
       ) {
         return jsonResponse(attempt ?? {}, 202);
+      }
+      if (
+        currentTask &&
+        url === `/api/tasks/${currentTask.id}/resume` &&
+        method === "POST"
+      ) {
+        queryClient.setQueryData<Task>(["tasks", currentTask.id], {
+          ...currentTask,
+          status: "queued",
+        });
+        return jsonResponse(
+          {
+            id: "99999999-9999-4999-8999-999999999999",
+            task_id: currentTask.id,
+            feedback: JSON.parse(String(init?.body)).feedback,
+            status: "pending",
+            created_at: "2026-07-18T08:02:00Z",
+          },
+          202,
+        );
+      }
+      if (
+        course &&
+        url === `/api/courses/${course.id}/analytics` &&
+        method === "GET"
+      ) {
+        if (analyticsStatus !== 200) return problemResponse(analyticsStatus);
+        return jsonResponse(
+          analytics ?? {
+            average_score_rate: 0,
+            completion_rate: 0,
+            knowledge_points: [],
+            students: [],
+          },
+        );
       }
       if (course && url === `/api/courses/${course.id}`) {
         if (courseStatus !== 200) return problemResponse(courseStatus);
