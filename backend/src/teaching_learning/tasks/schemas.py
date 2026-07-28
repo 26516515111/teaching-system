@@ -107,6 +107,35 @@ class ManualReviewResumeResponse(BaseModel):
     created_at: datetime
 
 
+class WrongBookSelectionRequest(BaseModel):
+    """学生对本次错题的全选、部分选择或不保存决策。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    selection: Literal["all", "partial", "none"]
+    selected_wrong_question_ids: list[UUID] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_selection_shape(self) -> "WrongBookSelectionRequest":
+        if self.selection == "partial" and not self.selected_wrong_question_ids:
+            raise ValueError("wrong_question_selection_required")
+        if self.selection != "partial" and self.selected_wrong_question_ids:
+            raise ValueError("unexpected_wrong_question_selection")
+        return self
+
+
+class WrongBookSelectionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    task_id: UUID
+    actor_id: UUID
+    version_id: UUID
+    selected_wrong_question_ids: list[UUID]
+    status: Literal["pending", "published"]
+    created_at: datetime
+
+
 class ExerciseResult(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

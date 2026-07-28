@@ -1,6 +1,7 @@
 """Validation and response schemas for local identity APIs."""
 
 import re
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -101,3 +102,9 @@ class UserResponse(BaseModel):
     subject: str | None
     teaching_grade: str | None
     teaching_style: str | None
+
+
+class MobileLoginResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    user: UserResponse

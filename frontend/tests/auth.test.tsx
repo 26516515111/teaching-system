@@ -15,7 +15,7 @@ describe("authentication", () => {
     );
   });
 
-  it("logs in with username or email and opens the course workspace", async () => {
+  it("logs in with username or email and opens the role home", async () => {
     const user = userEvent.setup();
     const { fetchMock } = renderApp({
       user: studentUser(),
@@ -26,7 +26,7 @@ describe("authentication", () => {
     await user.type(screen.getByLabelText("密码"), "Correct-Horse-42");
     await user.click(screen.getByRole("button", { name: "登录" }));
 
-    expect(await screen.findByRole("heading", { name: "课程" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "学习" })).toBeVisible();
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/auth/login",
@@ -100,6 +100,42 @@ describe("authentication", () => {
           display_name: "小林",
           grade: "高一",
           learning_level: "基础",
+        }),
+      }),
+    );
+  });
+
+  it("registers a teacher using the selected role and profile fields", async () => {
+    const user = userEvent.setup();
+    const { fetchMock } = renderApp({
+      user: studentUser(),
+      initialEntries: ["/register"],
+    });
+
+    await user.type(screen.getByLabelText("邮箱"), "teacher@example.test");
+    await user.type(screen.getByLabelText("用户名"), "teacher_one");
+    await user.type(screen.getByLabelText("显示名"), "李老师");
+    await user.type(screen.getByLabelText("密码"), "Correct-Horse-42");
+    await user.selectOptions(screen.getByLabelText("角色"), "teacher");
+    await user.type(screen.getByLabelText("学科"), "科学");
+    await user.type(screen.getByLabelText("授课年级"), "七年级");
+    await user.type(screen.getByLabelText("教学风格"), "探究式");
+    await user.click(screen.getByRole("button", { name: "注册" }));
+
+    expect(await screen.findByRole("heading", { name: "登录" })).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/auth/register",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          email: "teacher@example.test",
+          username: "teacher_one",
+          password: "Correct-Horse-42",
+          role: "teacher",
+          display_name: "李老师",
+          subject: "科学",
+          teaching_grade: "七年级",
+          teaching_style: "探究式",
         }),
       }),
     );

@@ -57,6 +57,8 @@ async def create_attempt(
     idempotency_key: IdempotencyKey,
     subjective_scorer: SubjectiveScorerDependency,
 ) -> AttemptResponse:
+    # 答题提交由服务端评分后写入 AttemptResumeOutbox，学生图随后从 interrupt 恢复；
+    # 接口本身不直接操作 LangGraph。
     del csrf_token
     idempotency_key = idempotency_key.strip()
     if not idempotency_key:

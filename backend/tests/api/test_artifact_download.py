@@ -67,7 +67,7 @@ def authorized_download_api(
     previous_overrides = dict(app.dependency_overrides)
     app.dependency_overrides[get_current_user] = current_user_override
     app.dependency_overrides[get_db_session] = session_override
-    monkeypatch.setattr(artifact_router, "LocalObjectStorage", lambda root: storage)
+    monkeypatch.setattr(artifact_router, "object_storage", lambda _settings: storage)
     try:
         with TestClient(app) as client:
             yield client, storage, artifact

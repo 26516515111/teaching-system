@@ -18,6 +18,13 @@ from teaching_learning.workflows.common.contracts.events import (
     ApprovalDecisionEnvelope,
     ResumeEvent,
 )
+from teaching_learning.workflows.common.contracts.exercises import (
+    ExerciseDraft,
+    PersistedExerciseSet,
+)
+from teaching_learning.workflows.exercise_generation import (
+    DeterministicExerciseGenerator,
+)
 from teaching_learning.workflows.student.scoring_graph import ScoredAttemptResult
 from teaching_learning.workflows.student.self_exercise_graph import SelfExerciseConfig
 from teaching_learning.workflows.student.wrong_book_graph import WrongBookState
@@ -41,6 +48,33 @@ async def fake_course_retriever(**_: object) -> list[dict[str, str]]:
     return [{"heading": "Lesson 1", "body": "Vector evidence"}]
 
 
+class RecordingExerciseStore:
+    async def persist_generated_set(
+        self,
+        *,
+        task_id: object,
+        course_id: object,
+        questions: list[ExerciseDraft],
+    ) -> PersistedExerciseSet:
+        del task_id, course_id
+        return PersistedExerciseSet(
+            version_id=uuid4(),
+            questions=[item.model_copy(update={"id": uuid4()}) for item in questions],
+        )
+
+
+async def exercise_context(**_: object) -> list[dict[str, str]]:
+    return [{"heading": "整数加法", "body": "2 加 2 等于 4。"}]
+
+
+def teacher_exercise_graph():  # type: ignore[no-untyped-def]
+    return build_teacher_exercise_graph(
+        context_loader=exercise_context,
+        question_generator=DeterministicExerciseGenerator(),
+        exercise_store=RecordingExerciseStore(),  # type: ignore[arg-type]
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("source_type", "extra", "delivery_mode"),
@@ -61,8 +95,9 @@ async def fake_course_retriever(**_: object) -> list[dict[str, str]]:
 async def test_teacher_exercise_paths_preserve_selected_source(
     source_type: str, extra: dict[str, object], delivery_mode: str
 ) -> None:
-    graph = build_teacher_exercise_graph()
+    graph = teacher_exercise_graph()
     state = TeacherExerciseState(
+        task_id=uuid4(),
         course_id=uuid4(),
         actor_id=uuid4(),
         source_type=source_type,
@@ -185,6 +220,7 @@ def test_self_exercise_contract_and_wrong_book_selection() -> None:
     wrong_ids = [uuid4(), uuid4()]
     state = WrongBookState(
         actor_id=uuid4(),
+        task_id=uuid4(),
         wrong_question_ids=wrong_ids,
         selection="partial",
         selected_wrong_question_ids=[wrong_ids[0]],
@@ -245,13 +281,14 @@ async def test_teacher_parent_runs_real_text_exercise_graph() -> None:
     actor_id = uuid4()
     graph = build_teacher_parent_graph(
         lesson_plan_graph=RunnableLambda(lambda _state: {"status": "completed"}),
-        teacher_exercise_graph=build_teacher_exercise_graph(),
+        teacher_exercise_graph=teacher_exercise_graph(),
     )
 
     result = await graph.ainvoke(
         {
             "role": "teacher",
             "task_type": "teacher_exercise",
+            "task_id": str(uuid4()),
             "authenticated_profile": {"role": "teacher"},
             "task_input": {},
             "course_id": str(course_id),

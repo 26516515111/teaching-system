@@ -40,7 +40,7 @@
 ### Task 4: Full Verification And Log
 
 **Files:**
-- Modify: `日志.md`
+- Modify: `docs/project/日志.md`
 
 - [x] Run the backend, frontend, artifact, smoke, and Playwright matrices.
 - [x] Record fresh results and remaining external CI validation in the project log.

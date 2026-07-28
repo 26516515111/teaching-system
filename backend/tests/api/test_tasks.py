@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
 from contextlib import ExitStack
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -18,8 +19,14 @@ from teaching_learning.tasks.models import (
     ManualReviewResumeOutbox,
     TaskDelivery,
     TaskDispatchOutbox,
+    WrongBookSelectionOutbox,
 )
-from tests.factories import create_course, register_and_login
+from tests.factories import (
+    OBJECTIVE_EXERCISE_ID,
+    create_course,
+    create_student_task,
+    register_and_login,
+)
 from tests.support import ApiActors
 
 
@@ -204,6 +211,59 @@ async def test_owner_can_idempotently_resume_needs_attention_with_feedback(
     assert len(outboxes) == 1
     assert outboxes[0].status == "pending"
     assert stored_task is not None and stored_task.status == "queued"
+
+
+async def test_student_can_idempotently_submit_current_wrong_book_selection(
+    api: ApiActors,
+) -> None:
+    student_id = UUID(api.student.get("/api/auth/me").json()["id"])
+    async with get_sessionmaker()() as session:
+        task = await create_student_task(session, student_id=student_id)
+        stored = await session.get(Task, task.id)
+        assert stored is not None
+        stored.status = "waiting_approval"
+        session.add(
+            TaskDelivery(
+                delivery_id=uuid4(),
+                task_id=task.id,
+                status="completed",
+                result={
+                    "status": "waiting_approval",
+                    "waiting_reason": "wrong_book_selection_required",
+                    "action_context": {
+                        "wrong_question_ids": [str(OBJECTIVE_EXERCISE_ID)]
+                    },
+                },
+                completed_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+
+    endpoint = f"/api/tasks/{task.id}/wrong-book-selection"
+    headers = {"Idempotency-Key": "wrong-book-1"}
+    payload = {"selection": "all", "selected_wrong_question_ids": []}
+    first = api.student.post(endpoint, json=payload, headers=headers)
+    replay = api.student.post(endpoint, json=payload, headers=headers)
+
+    assert first.status_code == 202, first.text
+    assert replay.status_code == 200, replay.text
+    assert first.json()["selected_wrong_question_ids"] == [
+        str(OBJECTIVE_EXERCISE_ID)
+    ]
+    assert replay.json()["id"] == first.json()["id"]
+    assert (
+        api.other_student.post(endpoint, json=payload, headers=headers).status_code
+        == 404
+    )
+    async with get_sessionmaker()() as session:
+        rows = list(
+            await session.scalars(
+                select(WrongBookSelectionOutbox).where(
+                    WrongBookSelectionOutbox.task_id == task.id
+                )
+            )
+        )
+    assert len(rows) == 1
 
 
 async def test_needs_attention_detail_exposes_latest_llm_diagnostics(

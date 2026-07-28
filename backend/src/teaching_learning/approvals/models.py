@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 class ContentType(StrEnum):
     STUDENT_REVIEW = "student_review"
     TEACHER_MATERIAL = "teacher_material"
+    EXERCISE_SET = "exercise_set"
 
 
 class ApprovalDecision(StrEnum):

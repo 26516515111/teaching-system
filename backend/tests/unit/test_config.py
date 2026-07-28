@@ -46,3 +46,6 @@ def test_settings_loads_valid_urls_and_default_storage_root(
     )
     assert str(settings.redis_url) == "redis://localhost:6393/0"
     assert settings.storage_root == Path("storage")
+    assert settings.storage_backend == "local"
+    assert settings.embedding_dimension == 4096
+    assert settings.queue_recovery_seconds == 300.0

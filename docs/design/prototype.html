@@ -1,0 +1,1135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>教学工作台 · 教师/学生界面设计原型 v1</title>
+<style>
+  /* ============ 原型页骨架（非产品设计） ============ */
+  :root {
+    --ink: #183b35; --ink-hover: #24584d; --clay: #c2542e; --clay-soft: #fbece4;
+    --bg: #f4f6f5; --surface: #fff; --surface-subtle: #ecefee; --surface-sunken: #e6eae8;
+    --text: #1c2420; --text-2: #55625c; --text-3: #86918b;
+    --line: #dde3df; --line-strong: #c3cdc7; --line-soft: #e8ece9;
+    --success: #1d7a4f; --success-soft: #e2f2e9;
+    --info: #2f6fed; --info-soft: #e7eefc;
+    --warning: #8f6108; --warning-soft: #f9f0da;
+    --danger: #b4402c; --danger-soft: #fae7e3;
+    --shadow-sm: 0 1px 2px rgb(24 43 38 / 6%);
+    --shadow-md: 0 1px 2px rgb(24 43 38 / 5%), 0 4px 12px rgb(24 43 38 / 7%);
+    --shadow-lg: 0 2px 6px rgb(24 43 38 / 6%), 0 16px 40px rgb(24 43 38 / 12%);
+    --mono: ui-monospace, "Cascadia Mono", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #e8ebe9; color: var(--text);
+    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  }
+  .proto-header {
+    position: sticky; top: 0; z-index: 50;
+    display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap;
+    padding: .8rem 2rem; background: var(--ink); color: #e6efea;
+  }
+  .proto-header strong { color: #fff; font-size: 1rem; }
+  .proto-header nav { display: flex; gap: .25rem; flex-wrap: wrap; }
+  .proto-header a {
+    color: #b9ccc3; text-decoration: none; font-size: .85rem;
+    padding: .35rem .7rem; border-radius: .5rem;
+  }
+  .proto-header a:hover { background: rgb(255 255 255 / 10%); color: #fff; }
+  .proto-wrap { max-width: 1320px; margin: 0 auto; padding: 2.5rem 1.5rem 5rem; }
+
+  .annotation { display: grid; gap: .5rem; margin: 3rem 0 1rem; max-width: 60rem; }
+  .annotation:first-of-type { margin-top: 0; }
+  .annotation .tag {
+    width: fit-content; padding: .2rem .6rem; border-radius: 999px;
+    background: var(--ink); color: #fff; font: 700 .68rem var(--mono); letter-spacing: .08em;
+  }
+  .annotation .tag.student { background: var(--clay); }
+  .annotation h2 { font-size: 1.5rem; letter-spacing: -.01em; }
+  .annotation p { color: var(--text-2); max-width: 46rem; }
+  .annotation ul { color: var(--text-2); padding-left: 1.2rem; font-size: .9rem; }
+
+  .browser {
+    border: 1px solid var(--line-strong); border-radius: .9rem; overflow: hidden;
+    background: var(--bg); box-shadow: var(--shadow-lg);
+  }
+  .browser-bar {
+    display: flex; align-items: center; gap: .5rem;
+    padding: .55rem .9rem; background: var(--surface-subtle); border-bottom: 1px solid var(--line);
+  }
+  .browser-bar i { width: .65rem; height: .65rem; border-radius: 50%; background: var(--line-strong); }
+  .browser-bar span { margin-left: .5rem; color: var(--text-3); font: .72rem var(--mono); }
+
+  /* ============ 应用外壳（产品设计） ============ */
+  .app { display: grid; grid-template-columns: 13.5rem 1fr; min-height: 620px; }
+  .side { background: var(--ink); padding: 1.4rem .8rem; color: #e6efea; }
+  .side .brand { display: block; padding: 0 .7rem; margin-bottom: 2rem; color: #fff; font-weight: 700; }
+  .side nav { display: grid; gap: .2rem; }
+  .side nav a {
+    display: flex; align-items: center; gap: .55rem; min-height: 2.6rem; padding: 0 .7rem;
+    border-radius: .5rem; color: #b9ccc3; text-decoration: none; font-size: .92rem;
+  }
+  .side nav a:hover { background: rgb(255 255 255 / 8%); color: #fff; }
+  .side nav a.on { background: rgb(255 255 255 / 13%); color: #fff; box-shadow: inset 2px 0 0 var(--clay); }
+  .side nav a .n {
+    margin-left: auto; min-width: 1.25rem; height: 1.25rem; padding: 0 .3rem;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 999px; background: var(--clay); color: #fff; font: 700 .68rem var(--mono);
+  }
+  .main { min-width: 0; padding: 0 2rem 2.5rem; }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    min-height: 4.2rem; margin-bottom: 1.8rem; border-bottom: 1px solid var(--line);
+  }
+  .topbar small { display: block; color: var(--text-3); font: .66rem var(--mono); letter-spacing: .09em; text-transform: uppercase; }
+  .topbar .who { font-weight: 600; }
+  .ghost-btn {
+    display: inline-flex; align-items: center; gap: .4rem; padding: .5rem .85rem;
+    border: 1px solid var(--line-strong); border-radius: .45rem; background: transparent;
+    color: var(--text-2); font-size: .9rem; cursor: default;
+  }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
+    padding: .55rem 1rem; border: 1px solid var(--ink); border-radius: .45rem;
+    background: var(--ink); color: #fff; font-weight: 600; font-size: .92rem;
+  }
+  .btn.lg { padding: .8rem 1.6rem; font-size: 1rem; border-radius: .55rem; }
+  .btn.ghost { border-color: var(--line-strong); background: var(--surface); color: var(--text); }
+  .btn.danger-soft { border-color: color-mix(in oklab, var(--danger) 45%, transparent); background: var(--danger-soft); color: var(--danger); }
+
+  h1.page { font-size: 1.6rem; letter-spacing: -.015em; margin-bottom: .2rem; }
+  p.sub { color: var(--text-2); margin-bottom: 1.6rem; }
+
+  /* 徽章 */
+  .pill {
+    display: inline-flex; align-items: center; gap: .35rem; padding: .28rem .62rem;
+    border: 1px solid var(--line-strong); border-radius: 999px;
+    background: var(--surface-subtle); color: var(--text-2);
+    font: 700 .7rem var(--mono); white-space: nowrap;
+  }
+  .pill.info { border-color: color-mix(in oklab, var(--info) 35%, transparent); background: var(--info-soft); color: var(--info); }
+  .pill.warn { border-color: color-mix(in oklab, var(--warning) 35%, transparent); background: var(--warning-soft); color: var(--warning); }
+  .pill.ok   { border-color: color-mix(in oklab, var(--success) 35%, transparent); background: var(--success-soft); color: var(--success); }
+  .pill.bad  { border-color: color-mix(in oklab, var(--danger) 35%, transparent); background: var(--danger-soft); color: var(--danger); }
+  .pill i.dot { width: .42rem; height: .42rem; border-radius: 50%; background: currentColor; }
+
+  /* 进度条 */
+  .track { position: relative; height: .5rem; border-radius: 999px; background: var(--surface-sunken); overflow: hidden; }
+  .track > b { position: absolute; inset: 0; border-radius: inherit; background: var(--info); transform-origin: left; }
+  .track.ok > b { background: var(--success); }
+
+  /* 卡片与队列 */
+  .stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: .8rem; margin-bottom: 1.8rem; max-width: 34rem; }
+  .stat { padding: .8rem 1rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--surface); box-shadow: var(--shadow-sm); }
+  .stat strong { display: block; font-size: 1.4rem; letter-spacing: -.01em; }
+  .stat span { color: var(--text-2); font-size: .78rem; }
+  .stat.hot { border-color: color-mix(in oklab, var(--clay) 45%, transparent); background: var(--clay-soft); }
+  .stat.hot strong { color: var(--clay); }
+
+  .sec-title { display: flex; align-items: baseline; justify-content: space-between; margin: 1.8rem 0 .8rem; }
+  .sec-title h3 { font-size: 1rem; }
+  .sec-title span { color: var(--text-3); font-size: .8rem; }
+
+  .queue { display: grid; gap: .7rem; }
+  .q-card {
+    display: flex; align-items: center; gap: 1rem;
+    padding: .95rem 1.1rem; border: 1px solid var(--line); border-left: 3px solid var(--clay);
+    border-radius: .6rem; background: var(--surface); box-shadow: var(--shadow-sm);
+  }
+  .q-card .meta { min-width: 0; flex: 1; }
+  .q-card .meta strong { display: block; }
+  .q-card .meta span { color: var(--text-2); font-size: .82rem; }
+
+  .task-row {
+    display: flex; align-items: center; gap: 1rem;
+    padding: .8rem 1.1rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--surface);
+  }
+  .task-row .grow { flex: 1; min-width: 0; display: grid; gap: .45rem; }
+  .task-row .label { display: flex; justify-content: space-between; font: 700 .7rem var(--mono); color: var(--text-2); }
+
+  .course-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .8rem; }
+  .course-card { position: relative; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--surface); box-shadow: var(--shadow-sm); }
+  .course-card strong { display: block; margin-bottom: .15rem; }
+  .course-card .sub2 { color: var(--text-2); font-size: .8rem; }
+  .course-card .nums { display: flex; gap: 1rem; margin-top: .8rem; color: var(--text-2); font-size: .78rem; }
+  .course-card .nums b { color: var(--text); }
+
+  /* 审批台 */
+  .steps { display: flex; align-items: center; gap: 0; margin-bottom: 1.6rem; }
+  .steps span { display: flex; align-items: center; gap: .45rem; color: var(--text-3); font-size: .8rem; }
+  .steps span i { width: 1.35rem; height: 1.35rem; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--surface-sunken); color: var(--text-2); font: 700 .68rem var(--mono); }
+  .steps span.done { color: var(--success); } .steps span.done i { background: var(--success); color: #fff; }
+  .steps span.now { color: var(--text); font-weight: 700; } .steps span.now i { background: var(--clay); color: #fff; }
+  .steps em { width: 2.2rem; height: 1px; background: var(--line-strong); margin: 0 .6rem; }
+  .approval-grid { display: grid; grid-template-columns: 7fr 5fr; gap: 1.2rem; align-items: start; }
+  .doc-view { padding: 1.6rem 1.8rem; border: 1px solid var(--line); border-top: 3px solid var(--ink); border-radius: .7rem; background: var(--surface); box-shadow: var(--shadow-md); }
+  .doc-view small { font: .7rem var(--mono); color: var(--text-3); letter-spacing: .05em; }
+  .doc-view h2 { font-size: 1.25rem; margin: .2rem 0 1rem; }
+  .doc-view h4 { margin: 1.1rem 0 .35rem; font-size: .95rem; }
+  .doc-view p { color: var(--text-2); font-size: .9rem; line-height: 1.7; }
+  .approve-panel { position: sticky; top: 1rem; display: grid; gap: .8rem; padding: 1.1rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--surface); box-shadow: var(--shadow-sm); }
+  .approve-panel h3 { font-size: .95rem; }
+  .approve-panel label { display: grid; gap: .4rem; font-size: .85rem; font-weight: 600; }
+  .approve-panel textarea { min-height: 6rem; padding: .55rem .7rem; border: 1px solid var(--line-strong); border-radius: .45rem; font: inherit; font-size: .88rem; resize: vertical; }
+  .approve-panel .row { display: flex; gap: .5rem; }
+  .approve-panel .row .btn { flex: 1; }
+
+  /* 学生端 */
+  .hero-action {
+    display: flex; align-items: center; gap: 1.4rem;
+    padding: 1.5rem 1.6rem; border-radius: .9rem;
+    background: linear-gradient(120deg, var(--ink) 0%, #1f4a3f 100%);
+    color: #e6efea; box-shadow: var(--shadow-md); margin-bottom: 1.8rem;
+  }
+  .hero-action .txt { flex: 1; min-width: 0; }
+  .hero-action small { font: 700 .68rem var(--mono); letter-spacing: .1em; color: #9fc0b2; }
+  .hero-action h2 { color: #fff; font-size: 1.3rem; margin: .25rem 0 .3rem; }
+  .hero-action p { color: #b9ccc3; font-size: .88rem; }
+  .hero-action .btn { background: var(--clay); border-color: var(--clay); }
+  .chips { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .chip { padding: .4rem .8rem; border-radius: 999px; background: var(--clay-soft); color: var(--clay); font-size: .82rem; font-weight: 600; border: 1px solid color-mix(in oklab, var(--clay) 30%, transparent); }
+  .score-list { display: grid; gap: .55rem; }
+  .score-row { display: flex; align-items: center; gap: 1rem; padding: .7rem 1rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--surface); }
+  .score-row .track { width: 8rem; height: .375rem; }
+  .score-row .s { font: 700 .9rem var(--mono); }
+  .score-row .t { flex: 1; min-width: 0; color: var(--text-2); font-size: .85rem; }
+
+  /* 作答页 */
+  .focus-wrap { max-width: 44rem; margin: 0 auto; display: grid; gap: 1rem; }
+  .focus-head { text-align: left; margin-bottom: .4rem; }
+  .q-block { padding: 1.2rem 1.3rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--surface); box-shadow: var(--shadow-sm); }
+  .q-block legend, .q-block .qt { font-weight: 650; margin-bottom: .8rem; display: block; }
+  .opt { display: flex; gap: .6rem; align-items: flex-start; padding: .65rem .8rem; border: 1px solid var(--line); border-radius: .5rem; margin-bottom: .5rem; color: var(--text-2); font-size: .9rem; }
+  .opt:hover { border-color: var(--line-strong); background: var(--surface-subtle); }
+  .opt.sel { border-color: var(--ink); background: #e4ede9; color: var(--text); font-weight: 600; }
+  .opt i { width: .95rem; height: .95rem; margin-top: .15rem; border: 2px solid var(--line-strong); border-radius: 50%; flex: 0 0 auto; }
+  .opt.sel i { border-color: var(--ink); background: var(--ink); box-shadow: inset 0 0 0 2.5px #fff; }
+  .ans-input { min-height: 5.5rem; padding: .6rem .75rem; border: 1px solid var(--line-strong); border-radius: .5rem; font: inherit; font-size: .9rem; width: 100%; color: var(--text-2); }
+  .submit-bar {
+    position: sticky; bottom: 0; display: flex; align-items: center; gap: 1rem;
+    margin: 0 -2rem -2.5rem; padding: .9rem 2rem;
+    background: color-mix(in oklab, var(--bg) 90%, transparent); backdrop-filter: blur(8px);
+    border-top: 1px solid var(--line);
+  }
+  .submit-bar .grow { flex: 1; display: grid; gap: .35rem; }
+  .submit-bar .label { display: flex; justify-content: space-between; font: 700 .7rem var(--mono); color: var(--text-2); }
+
+  .flow-note { margin-top: 1rem; padding: .8rem 1rem; border-left: 3px solid var(--clay); background: var(--surface); color: var(--text-2); font-size: .85rem; border-radius: 0 .5rem .5rem 0; }
+
+  /* 筛选 chip 组（资料/历史共用） */
+  .filter-chips { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: 1.2rem; }
+  .f-chip {
+    padding: .35rem .8rem; border: 1px solid var(--line-strong); border-radius: 999px;
+    background: var(--surface); color: var(--text-2); font-size: .82rem; font-weight: 500;
+  }
+  .f-chip.on { border-color: var(--ink); background: #e4ede9; color: var(--text); font-weight: 650; }
+  .f-chip .c { font: 700 .7rem var(--mono); margin-left: .25rem; opacity: .75; }
+
+  /* 邀请码 chip */
+  .invite-chip {
+    display: inline-flex; align-items: center; gap: .4rem;
+    padding: .3rem .65rem; border: 1px dashed var(--line-strong); border-radius: .45rem;
+    background: var(--surface-subtle); font: 700 .75rem var(--mono); letter-spacing: .04em;
+  }
+  .invite-chip span { color: var(--text-3); font: .7rem var(--mono); }
+
+  /* 管理型课程卡 */
+  .manage-card { display: grid; gap: .7rem; padding: 1.1rem 1.2rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--surface); box-shadow: var(--shadow-sm); }
+  .manage-card .top { display: flex; align-items: flex-start; justify-content: space-between; gap: .8rem; }
+  .manage-card strong { font-size: 1.02rem; }
+  .manage-card .sub2 { color: var(--text-2); font-size: .8rem; }
+  .manage-card .nums { display: flex; gap: 1.1rem; color: var(--text-2); font-size: .8rem; }
+  .manage-card .nums b { color: var(--text); font-size: .95rem; }
+  .manage-card .foot { display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding-top: .7rem; border-top: 1px solid var(--line-soft); }
+
+  /* 文档行 */
+  .doc-row { display: flex; align-items: center; gap: .9rem; padding: .7rem 0; border-bottom: 1px solid var(--line-soft); }
+  .doc-row:last-child { border-bottom: 0; }
+  .file-ico {
+    flex: 0 0 auto; width: 2.1rem; height: 2.1rem; border-radius: .5rem;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: var(--surface-subtle); color: var(--text-2); font: 700 .58rem var(--mono);
+  }
+  .file-ico.md { background: var(--info-soft); color: var(--info); }
+  .file-ico.pdf { background: var(--danger-soft); color: var(--danger); }
+  .file-ico.ppt { background: var(--warning-soft); color: var(--warning); }
+  .doc-row .fname { flex: 1; min-width: 0; display: grid; gap: .35rem; }
+  .doc-row .fname strong { font-size: .9rem; }
+  .doc-row .fname .track { max-width: 22rem; }
+  .group-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1.4rem 0 .4rem; }
+  .group-head h4 { font-size: .95rem; }
+  .group-head .agg { display: flex; align-items: center; gap: .6rem; color: var(--text-2); font-size: .78rem; }
+  .group-head .agg .track { width: 7rem; height: .3rem; }
+  .group-box { padding: .2rem 1.1rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--surface); box-shadow: var(--shadow-sm); }
+
+  /* 图表：知识点掌握条形图 */
+  .bar-list { display: grid; gap: .65rem; }
+  .bar-row { display: grid; grid-template-columns: 9rem 1fr 3.2rem; align-items: center; gap: .8rem; }
+  .bar-row .k { font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar-row .v { font: 700 .8rem var(--mono); text-align: right; }
+  .bar-row .track { height: .55rem; }
+  .lvl-low { background: var(--danger) !important; }
+  .lvl-mid { background: var(--warning) !important; }
+  .lvl-high { background: var(--success) !important; }
+
+  /* 学生明细表 */
+  .stu-table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: .7rem; overflow: hidden; box-shadow: var(--shadow-sm); }
+  .stu-table th { text-align: left; padding: .7rem 1rem; color: var(--text-2); font: 700 .7rem var(--mono); letter-spacing: .07em; border-bottom: 1px solid var(--line); background: var(--surface-subtle); }
+  .stu-table td { padding: .75rem 1rem; border-bottom: 1px solid var(--line-soft); font-size: .88rem; vertical-align: middle; }
+  .stu-table tr:last-child td { border-bottom: 0; }
+  .stu-table .mono { font-family: var(--mono); font-weight: 700; }
+  .stu-table .mini-chips { display: flex; flex-wrap: wrap; gap: .3rem; }
+  .stu-table .mini-chips .chip { padding: .18rem .55rem; font-size: .72rem; }
+
+  /* 趋势图 */
+  .trend-box { padding: 1.1rem 1.2rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--surface); box-shadow: var(--shadow-sm); }
+  .trend-box svg { display: block; width: 100%; height: auto; }
+</style>
+</head>
+<body>
+
+<header class="proto-header">
+  <strong>教学工作台 · 设计原型 v1</strong>
+  <nav>
+    <a href="#t-home">教师 · 工作台</a>
+    <a href="#t-approve">教师 · 审批台</a>
+    <a href="#s-home">学生 · 学习首页</a>
+    <a href="#s-answer">学生 · 作答页</a>
+    <a href="#courses">课程</a>
+    <a href="#course-detail">课程详情</a>
+    <a href="#documents">资料</a>
+    <a href="#history">历史</a>
+    <a href="#t-analytics">教师 · 学情</a>
+    <a href="#s-analytics">学生 · 分析</a>
+  </nav>
+</header>
+
+<div class="proto-wrap">
+
+  <!-- ================= 教师 · 工作台首页 ================= -->
+  <section class="annotation" id="t-home">
+    <span class="tag">TEACHER · HOME</span>
+    <h2>教师 · 工作台首页</h2>
+    <p>登录后第一屏回答"我现在该做什么"。待审批队列置顶（教师的 next-action），进行中任务带实时进度，课程退居第二屏。</p>
+    <ul>
+      <li>导航新增一级入口「审批」，徽章计数 = 等待我审批的版本数</li>
+      <li>指标条只放真实待办数据，首枚卡片用赭陶强调"需要行动"</li>
+      <li>课程卡从管理对象降级为入口，显示学生数 / 资料数 / 进行中任务</li>
+    </ul>
+  </section>
+
+  <div class="browser">
+    <div class="browser-bar"><i></i><i></i><i></i><span>localhost:8080/#/workspace</span></div>
+    <div class="app">
+      <aside class="side">
+        <strong class="brand">教学工作台</strong>
+        <nav>
+          <a class="on" href="#t-home">工作台</a>
+          <a href="#t-approve">审批 <span class="n">2</span></a>
+          <a href="#t-analytics">学情</a>
+          <a href="#courses">课程</a>
+          <a href="#documents">资料</a>
+          <a href="#history">历史</a>
+        </nav>
+      </aside>
+      <main class="main">
+        <div class="topbar">
+          <div><small>教师空间</small><div class="who">王老师</div></div>
+          <span class="ghost-btn">退出登录</span>
+        </div>
+
+        <h1 class="page">早上好，王老师</h1>
+        <p class="sub">有 2 个版本等待你审批。</p>
+
+        <div class="stat-row">
+          <div class="stat hot"><strong>2</strong><span>待审批</span></div>
+          <div class="stat"><strong>1</strong><span>生成中</span></div>
+          <div class="stat"><strong>3</strong><span>课程</span></div>
+        </div>
+
+        <div class="sec-title"><h3>待审批</h3><span>按生成完成时间排序</span></div>
+        <div class="queue">
+          <div class="q-card">
+            <div class="meta">
+              <strong>牛顿运动定律 · 备课版本 v2</strong>
+              <span>高中物理 · 10 分钟前生成完成</span>
+            </div>
+            <span class="pill warn">等待审批</span>
+            <span class="btn">审阅</span>
+          </div>
+          <div class="q-card">
+            <div class="meta">
+              <strong>匀变速直线运动 · 备课版本 v1</strong>
+              <span>高中物理 · 昨天 16:20 生成完成</span>
+            </div>
+            <span class="pill warn">等待审批</span>
+            <span class="btn">审阅</span>
+          </div>
+        </div>
+
+        <div class="sec-title"><h3>进行中</h3></div>
+        <div class="task-row">
+          <div class="grow">
+            <div class="label"><span>电磁感应 · 备课任务</span><span>55%</span></div>
+            <div class="track"><b style="transform:scaleX(.55)"></b></div>
+          </div>
+          <span class="pill info"><i class="dot"></i>生成中</span>
+        </div>
+
+        <div class="sec-title"><h3>我的课程</h3><span>3 门</span></div>
+        <div class="course-grid">
+          <div class="course-card">
+            <strong>高中物理</strong><span class="sub2">物理 · 高一</span>
+            <div class="nums"><span><b>32</b> 学生</span><span><b>12</b> 资料</span><span><b>2</b> 进行中</span></div>
+          </div>
+          <div class="course-card">
+            <strong>物理竞赛辅导</strong><span class="sub2">物理 · 高二</span>
+            <div class="nums"><span><b>15</b> 学生</span><span><b>8</b> 资料</span><span><b>0</b> 进行中</span></div>
+          </div>
+          <div class="course-card">
+            <strong>初中科学衔接</strong><span class="sub2">科学 · 初三</span>
+            <div class="nums"><span><b>28</b> 学生</span><span><b>5</b> 资料</span><span><b>1</b> 进行中</span></div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= 教师 · 审批台 ================= -->
+  <section class="annotation" id="t-approve" style="margin-top:4rem">
+    <span class="tag">TEACHER · APPROVAL</span>
+    <h2>教师 · 审批工作台（任务页 · 审批态）</h2>
+    <p>任务页不再永远三栏，而是按状态切换布局。审批态 = 左 7 右 5 对比：大字号版本全文 + sticky 审批面板，视线不用来回跳。</p>
+    <ul>
+      <li>顶部步骤条让教师知道自己处在流程的哪一环</li>
+      <li>「要求修改」时反馈框自动转为必填（沿用现有逻辑，视觉强化）</li>
+      <li>当前版本的三栏控制台降级为「生成监控态」专用布局</li>
+    </ul>
+  </section>
+
+  <div class="browser">
+    <div class="browser-bar"><i></i><i></i><i></i><span>localhost:8080/#/tasks/7f3a… · 审批</span></div>
+    <div class="app">
+      <aside class="side">
+        <strong class="brand">教学工作台</strong>
+        <nav>
+          <a href="#t-home">工作台</a>
+          <a class="on" href="#t-approve">审批 <span class="n">2</span></a>
+          <a href="#t-analytics">学情</a>
+          <a href="#courses">课程</a>
+          <a href="#documents">资料</a>
+          <a href="#history">历史</a>
+        </nav>
+      </aside>
+      <main class="main">
+        <div class="topbar">
+          <div><small>高中物理 · 备课工作流</small><div class="who">牛顿运动定律</div></div>
+          <span class="pill warn">等待审批</span>
+        </div>
+
+        <div class="steps">
+          <span class="done"><i>✓</i>创建</span><em></em>
+          <span class="done"><i>✓</i>生成</span><em></em>
+          <span class="now"><i>3</i>审批</span><em></em>
+          <span><i>4</i>完成</span>
+        </div>
+
+        <div class="approval-grid">
+          <article class="doc-view">
+            <small>版本 v2 · teacher_material</small>
+            <h2>牛顿运动定律（45 分钟教案）</h2>
+            <h4>一、教学目标</h4>
+            <p>理解牛顿第一定律的表述与成立条件，能用惯性解释生活现象；掌握第二定律 F=ma 的矢量性，完成 3 道基础计算。</p>
+            <h4>二、引入（5 分钟）</h4>
+            <p>以"公交车急刹时乘客前倾"提问，引导学生争论"力是不是维持运动的原因"，引出亚里士多德与伽利略的观点冲突。</p>
+            <h4>三、新课展开（25 分钟）</h4>
+            <p>通过理想斜面实验推理得出第一定律；分组实验探究加速度与力、质量的关系，归纳 F=ma，强调同体性与瞬时性。</p>
+            <h4>引用</h4>
+            <p>教材 · 必修一 第四章；课程资料《第一章.md》· 第 2 节</p>
+          </article>
+
+          <aside class="approve-panel">
+            <h3>审批此版本</h3>
+            <label>修改反馈<span style="color:var(--text-3);font-weight:400">（要求修改时必填）</span>
+              <textarea placeholder="例如：第三节实验步骤需要补充安全提示…"></textarea>
+            </label>
+            <div class="row">
+              <span class="btn">批准</span>
+              <span class="btn danger-soft">要求修改</span>
+            </div>
+            <p style="color:var(--text-3);font-size:.78rem">批准后版本定稿并生成产物；要求修改将带着反馈重新生成。</p>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= 学生 · 学习首页 ================= -->
+  <section class="annotation" id="s-home" style="margin-top:4rem">
+    <span class="tag student">STUDENT · HOME</span>
+    <h2>学生 · 学习首页</h2>
+    <p>学生的 next-action 是"作答"。待作答任务做成全站视觉权重最高的「继续学习」主卡；薄弱点跨任务聚合，让复习有的放矢。</p>
+    <ul>
+      <li>主卡使用品牌墨绿底 + 赭陶 CTA，每屏唯一主按钮</li>
+      <li>薄弱点 chip 来自所有已完成任务的 weaknesses 聚合，点击可筛选相关任务</li>
+      <li>课程改为紧凑行式列表——对学生它是入口，不是管理对象</li>
+    </ul>
+  </section>
+
+  <div class="browser">
+    <div class="browser-bar"><i></i><i></i><i></i><span>localhost:8080/#/learn</span></div>
+    <div class="app">
+      <aside class="side">
+        <strong class="brand">教学工作台</strong>
+        <nav>
+          <a class="on" href="#s-home">学习</a>
+          <a href="#s-answer">任务 <span class="n">1</span></a>
+          <a href="#s-analytics">分析</a>
+          <a href="#documents">资料</a>
+          <a href="#history">历史</a>
+        </nav>
+      </aside>
+      <main class="main">
+        <div class="topbar">
+          <div><small>学生空间</small><div class="who">小林</div></div>
+          <span class="ghost-btn">退出登录</span>
+        </div>
+
+        <div class="hero-action">
+          <div class="txt">
+            <small>继续学习 · 高中物理</small>
+            <h2>牛顿第二定律 · 复习测验</h2>
+            <p>3 道题 · 约 10 分钟 · 王老师发布</p>
+          </div>
+          <span class="btn lg">开始作答 →</span>
+        </div>
+
+        <div class="sec-title"><h3>我的薄弱点</h3><span>来自最近 3 次测验</span></div>
+        <div class="chips">
+          <span class="chip">受力分析</span>
+          <span class="chip">加速度计算</span>
+          <span class="chip">摩擦力方向判断</span>
+        </div>
+
+        <div class="sec-title"><h3>最近成绩</h3></div>
+        <div class="score-list">
+          <div class="score-row">
+            <span class="s">8/10</span>
+            <span class="t">运动学基础 · 复习任务</span>
+            <div class="track ok"><b style="transform:scaleX(.8)"></b></div>
+            <span class="pill ok">已完成</span>
+          </div>
+          <div class="score-row">
+            <span class="s">6/10</span>
+            <span class="t">相互作用 · 复习任务</span>
+            <div class="track"><b style="transform:scaleX(.6);background:var(--warning)"></b></div>
+            <span class="pill ok">已完成</span>
+          </div>
+        </div>
+
+        <div class="sec-title"><h3>我的课程</h3><span>2 门</span></div>
+        <div class="queue">
+          <div class="q-card" style="border-left-color:var(--line-strong)">
+            <div class="meta"><strong>高中物理</strong><span>物理 · 高一 · 王老师</span></div>
+            <span class="pill">12 份资料</span>
+          </div>
+          <div class="q-card" style="border-left-color:var(--line-strong)">
+            <div class="meta"><strong>物理竞赛辅导</strong><span>物理 · 高二 · 王老师</span></div>
+            <span class="pill">8 份资料</span>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= 学生 · 作答页 ================= -->
+  <section class="annotation" id="s-answer" style="margin-top:4rem">
+    <span class="tag student">STUDENT · ANSWER</span>
+    <h2>学生 · 作答页（任务页 · 作答态）</h2>
+    <p>作答是需要专注的长表单：改为单栏居中布局（max 44rem），隐藏上下文栏；sticky 底部提交条实时显示"已答 x/3"，避免漏答提交失败的挫败感。</p>
+    <ul>
+      <li>选项整行可点，选中态 = 墨色描边 + 墨绿软底（已实现并沿用）</li>
+      <li>提交后原地切换「正在评分」→ SSE 推送后进入结果态</li>
+      <li>移动端下提交条自然贴底，拇指可达</li>
+    </ul>
+  </section>
+
+  <div class="browser">
+    <div class="browser-bar"><i></i><i></i><i></i><span>localhost:8080/#/tasks/9b21… · 作答</span></div>
+    <div class="app">
+      <aside class="side">
+        <strong class="brand">教学工作台</strong>
+        <nav>
+          <a href="#s-home">学习</a>
+          <a class="on" href="#s-answer">任务 <span class="n">1</span></a>
+          <a href="#s-analytics">分析</a>
+          <a href="#documents">资料</a>
+          <a href="#history">历史</a>
+        </nav>
+      </aside>
+      <main class="main">
+        <div class="topbar">
+          <div><small>高中物理 · 复习测验</small><div class="who">牛顿第二定律</div></div>
+          <span class="pill warn">等待作答</span>
+        </div>
+
+        <div class="focus-wrap">
+          <div class="q-block">
+            <span class="qt">1. 关于牛顿第一定律，下列说法正确的是（4 分）</span>
+            <div class="opt sel"><i></i>一切物体在不受外力时总保持静止或匀速直线运动状态</div>
+            <div class="opt"><i></i>力是维持物体运动的原因</div>
+            <div class="opt"><i></i>惯性只在物体静止时存在</div>
+            <div class="opt"><i></i>速度越大，惯性越大</div>
+          </div>
+          <div class="q-block">
+            <span class="qt">2. 质量 2kg 的物体受到 10N 水平拉力，加速度为？（3 分）</span>
+            <div class="opt"><i></i>2 m/s²</div>
+            <div class="opt sel"><i></i>5 m/s²</div>
+            <div class="opt"><i></i>10 m/s²</div>
+            <div class="opt"><i></i>20 m/s²</div>
+          </div>
+          <div class="q-block">
+            <span class="qt">3. 用牛顿第二定律分析：为什么满载的卡车比空载更难刹车？（3 分）</span>
+            <textarea class="ans-input" placeholder="写下你的分析…"></textarea>
+          </div>
+        </div>
+
+        <div class="submit-bar">
+          <div class="grow">
+            <div class="label"><span>作答进度</span><span>2/3</span></div>
+            <div class="track"><b style="transform:scaleX(.667);background:var(--clay)"></b></div>
+          </div>
+          <span class="btn lg">提交答案</span>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= 课程栏目（教师管理视图） ================= -->
+  <section class="annotation" id="courses" style="margin-top:4rem">
+    <span class="tag">TEACHER · COURSES</span>
+    <h2>课程栏目 · 教师管理视图</h2>
+    <p>课程对教师是"管理对象"：操作全部显性化——邀请码一键复制、学生/资料/任务数一眼可见。学生看到的同栏目则是紧凑入口列表 + 「加入课程」按钮（见批注）。</p>
+    <ul>
+      <li>页头唯一主按钮「创建课程」，与工作台的快捷入口保持同一对话框</li>
+      <li>邀请码 chip 等宽字体 + 虚线描边，点击复制并短暂反馈"已复制"</li>
+      <li>学生视图：同样的行式结构，但无邀请码与管理操作，整行可点</li>
+    </ul>
+  </section>
+
+  <div class="browser">
+    <div class="browser-bar"><i></i><i></i><i></i><span>localhost:8080/#/courses</span></div>
+    <div class="app">
+      <aside class="side">
+        <strong class="brand">教学工作台</strong>
+        <nav>
+          <a href="#t-home">工作台</a>
+          <a href="#t-approve">审批 <span class="n">2</span></a>
+          <a href="#t-analytics">学情</a>
+          <a class="on" href="#courses">课程</a>
+          <a href="#documents">资料</a>
+          <a href="#history">历史</a>
+        </nav>
+      </aside>
+      <main class="main">
+        <div class="topbar">
+          <div><small>教师空间</small><div class="who">王老师</div></div>
+          <span class="ghost-btn">退出登录</span>
+        </div>
+
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;margin-bottom:1.6rem">
+          <div>
+            <h1 class="page">课程</h1>
+            <p class="sub" style="margin-bottom:0">管理课程、学生与共享资料。</p>
+          </div>
+          <span class="btn">＋ 创建课程</span>
+        </div>
+
+        <div class="course-grid" style="grid-template-columns:repeat(2,1fr)">
+          <div class="manage-card">
+            <div class="top">
+              <div><strong>高中物理</strong><div class="sub2">物理 · 高一</div></div>
+              <span class="pill info"><i class="dot"></i>2 进行中</span>
+            </div>
+            <div class="nums"><span><b>32</b> 学生</span><span><b>12</b> 资料</span><span><b>18</b> 累计任务</span></div>
+            <div class="foot">
+              <span class="invite-chip">TEACHING-MVP-2026 <span>点击复制</span></span>
+              <span class="btn ghost">管理 →</span>
+            </div>
+          </div>
+          <div class="manage-card">
+            <div class="top">
+              <div><strong>物理竞赛辅导</strong><div class="sub2">物理 · 高二</div></div>
+            </div>
+            <div class="nums"><span><b>15</b> 学生</span><span><b>8</b> 资料</span><span><b>6</b> 累计任务</span></div>
+            <div class="foot">
+              <span class="invite-chip">PHYS-COMP-88213 <span>点击复制</span></span>
+              <span class="btn ghost">管理 →</span>
+            </div>
+          </div>
+          <div class="manage-card">
+            <div class="top">
+              <div><strong>初中科学衔接</strong><div class="sub2">科学 · 初三</div></div>
+              <span class="pill info"><i class="dot"></i>1 进行中</span>
+            </div>
+            <div class="nums"><span><b>28</b> 学生</span><span><b>5</b> 资料</span><span><b>9</b> 累计任务</span></div>
+            <div class="foot">
+              <span class="invite-chip">SCI-BRIDGE-3307 <span>点击复制</span></span>
+              <span class="btn ghost">管理 →</span>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= 课程详情页 ================= -->
+  <section class="annotation" id="course-detail" style="margin-top:4rem">
+    <span class="tag">SHARED · COURSE DETAIL</span>
+    <h2>课程详情页（两角色共用骨架）</h2>
+    <p>详情页 = 资料段 + 任务段。页头主操作按角色切换：教师是「创建备课任务」，学生是「创建复习任务」；资料的管理操作（上传/删除）只对教师可见。</p>
+    <ul>
+      <li>资料段沿用已上线的解析进度条与状态徽章</li>
+      <li>任务段每行带进度条，等待"我"行动的任务排在最前</li>
+      <li>学生视图隐藏上传/删除，其余结构一致</li>
+    </ul>
+  </section>
+
+  <div class="browser">
+    <div class="browser-bar"><i></i><i></i><i></i><span>localhost:8080/#/courses/55…</span></div>
+    <div class="app">
+      <aside class="side">
+        <strong class="brand">教学工作台</strong>
+        <nav>
+          <a href="#t-home">工作台</a>
+          <a href="#t-approve">审批 <span class="n">2</span></a>
+          <a href="#t-analytics">学情</a>
+          <a class="on" href="#courses">课程</a>
+          <a href="#documents">资料</a>
+          <a href="#history">历史</a>
+        </nav>
+      </aside>
+      <main class="main">
+        <div class="topbar">
+          <div><small>课程</small><div class="who">高中物理</div></div>
+          <span class="btn">＋ 创建备课任务</span>
+        </div>
+
+        <p class="sub" style="margin-top:-.6rem">物理 · 高一 · 32 名学生 · 邀请码 <span class="invite-chip" style="padding:.15rem .5rem">TEACHING-MVP-2026</span></p>
+
+        <div class="sec-title"><h3>资料</h3><span>10/12 就绪 · 2 解析中</span></div>
+        <div class="group-box">
+          <div class="doc-row">
+            <span class="file-ico md">MD</span>
+            <div class="fname"><strong>第一章 · 运动学.md</strong></div>
+            <span class="pill ok">已就绪</span>
+          </div>
+          <div class="doc-row">
+            <span class="file-ico pdf">PDF</span>
+            <div class="fname">
+              <strong>牛顿定律讲义.pdf</strong>
+              <div class="track"><b style="transform:scaleX(.7)"></b></div>
+            </div>
+            <span class="pill info"><i class="dot"></i>解析中</span>
+          </div>
+          <div class="doc-row">
+            <span class="file-ico ppt">PPT</span>
+            <div class="fname"><strong>第三章课件.pptx</strong></div>
+            <span class="pill ok">已就绪</span>
+            <span class="ghost-btn" style="padding:.35rem .6rem;font-size:.8rem">删除</span>
+          </div>
+        </div>
+
+        <div class="sec-title"><h3>任务</h3><span>按需要行动排序</span></div>
+        <div class="queue">
+          <div class="q-card">
+            <div class="meta">
+              <strong>牛顿运动定律 · 备课版本 v2</strong>
+              <span>10 分钟前生成完成</span>
+            </div>
+            <span class="pill warn">等待审批</span>
+            <span class="btn">审阅</span>
+          </div>
+          <div class="task-row">
+            <div class="grow">
+              <div class="label"><span>电磁感应 · 备课任务</span><span>55%</span></div>
+              <div class="track"><b style="transform:scaleX(.55)"></b></div>
+            </div>
+            <span class="pill info"><i class="dot"></i>生成中</span>
+          </div>
+          <div class="task-row">
+            <div class="grow">
+              <div class="label"><span>运动学复习 · 备课任务</span><span>100%</span></div>
+              <div class="track ok"><b style="transform:scaleX(1)"></b></div>
+            </div>
+            <span class="pill ok">已完成</span>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= 资料栏目 ================= -->
+  <section class="annotation" id="documents" style="margin-top:4rem">
+    <span class="tag">SHARED · DOCUMENTS</span>
+    <h2>资料栏目 · 跨课程资料库</h2>
+    <p>保留跨课程分组，但升级为可筛选的工作视图：状态 chip 组快速定位"哪些还没解析完"，每组课程头部显示聚合解析进度。</p>
+    <ul>
+      <li>筛选 chip：全部 / 解析中 / 就绪 / 失败，选中态 = 墨绿软底 + 墨色描边</li>
+      <li>文件类型图标用语义色块（MD 蓝 / PDF 红 / PPT 琥珀），扫读更快</li>
+      <li>空状态按角色引导：教师"去课程页上传"，学生"资料由教师上传"</li>
+    </ul>
+  </section>
+
+  <div class="browser">
+    <div class="browser-bar"><i></i><i></i><i></i><span>localhost:8080/#/documents</span></div>
+    <div class="app">
+      <aside class="side">
+        <strong class="brand">教学工作台</strong>
+        <nav>
+          <a href="#t-home">工作台</a>
+          <a href="#t-approve">审批 <span class="n">2</span></a>
+          <a href="#t-analytics">学情</a>
+          <a href="#courses">课程</a>
+          <a class="on" href="#documents">资料</a>
+          <a href="#history">历史</a>
+        </nav>
+      </aside>
+      <main class="main">
+        <div class="topbar">
+          <div><small>教师空间</small><div class="who">王老师</div></div>
+          <span class="ghost-btn">退出登录</span>
+        </div>
+
+        <h1 class="page">资料</h1>
+        <p class="sub">按课程查看可访问的上传资料及处理状态。</p>
+
+        <div class="filter-chips">
+          <span class="f-chip on">全部 <span class="c">20</span></span>
+          <span class="f-chip">解析中 <span class="c">3</span></span>
+          <span class="f-chip">就绪 <span class="c">16</span></span>
+          <span class="f-chip">失败 <span class="c">1</span></span>
+        </div>
+
+        <div class="group-head">
+          <h4>高中物理</h4>
+          <span class="agg">10/12 就绪 <span class="track"><b style="transform:scaleX(.83);background:var(--success)"></b></span></span>
+        </div>
+        <div class="group-box">
+          <div class="doc-row">
+            <span class="file-ico pdf">PDF</span>
+            <div class="fname">
+              <strong>牛顿定律讲义.pdf</strong>
+              <div class="track"><b style="transform:scaleX(.7)"></b></div>
+            </div>
+            <span class="pill info"><i class="dot"></i>解析中</span>
+          </div>
+          <div class="doc-row">
+            <span class="file-ico md">MD</span>
+            <div class="fname"><strong>第一章 · 运动学.md</strong></div>
+            <span class="pill ok">已就绪</span>
+          </div>
+          <div class="doc-row">
+            <span class="file-ico pdf">PDF</span>
+            <div class="fname"><strong>旧版期末卷.pdf</strong></div>
+            <span class="pill bad">解析失败</span>
+            <span class="ghost-btn" style="padding:.35rem .6rem;font-size:.8rem">重试</span>
+          </div>
+        </div>
+
+        <div class="group-head">
+          <h4>物理竞赛辅导</h4>
+          <span class="agg">8/8 就绪 <span class="track ok"><b style="transform:scaleX(1)"></b></span></span>
+        </div>
+        <div class="group-box">
+          <div class="doc-row">
+            <span class="file-ico ppt">PPT</span>
+            <div class="fname"><strong>电磁学专题.pptx</strong></div>
+            <span class="pill ok">已就绪</span>
+          </div>
+          <div class="doc-row">
+            <span class="file-ico md">MD</span>
+            <div class="fname"><strong>热学错题集.md</strong></div>
+            <span class="pill ok">已就绪</span>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= 历史栏目 ================= -->
+  <section class="annotation" id="history" style="margin-top:4rem">
+    <span class="tag student">SHARED · HISTORY</span>
+    <h2>历史栏目 · 回溯与复盘</h2>
+    <p>终态任务的统一去处。学生看到"成绩册"（分数 + 错误率条），教师看到"产出档案"（版本号 + 审批结果）。同一页面，数据按角色换列。</p>
+    <ul>
+      <li>结果筛选 chip：全部 / 已完成 / 失败 / 需处理</li>
+      <li>学生行：分数用等宽字体前置，错误率条按分数变色（绿→琥珀→红）</li>
+      <li>教师行：版本号 + 审批结果（已批准 / 已退回修改）</li>
+    </ul>
+  </section>
+
+  <div class="browser">
+    <div class="browser-bar"><i></i><i></i><i></i><span>localhost:8080/#/history</span></div>
+    <div class="app">
+      <aside class="side">
+        <strong class="brand">教学工作台</strong>
+        <nav>
+          <a href="#s-home">学习</a>
+          <a href="#s-answer">任务</a>
+          <a href="#s-analytics">分析</a>
+          <a href="#documents">资料</a>
+          <a class="on" href="#history">历史</a>
+        </nav>
+      </aside>
+      <main class="main">
+        <div class="topbar">
+          <div><small>学生空间</small><div class="who">小林</div></div>
+          <span class="ghost-btn">退出登录</span>
+        </div>
+
+        <h1 class="page">历史</h1>
+        <p class="sub">已结束的任务与测验成绩。</p>
+
+        <div class="filter-chips">
+          <span class="f-chip on">全部 <span class="c">5</span></span>
+          <span class="f-chip">已完成 <span class="c">4</span></span>
+          <span class="f-chip">失败 <span class="c">1</span></span>
+        </div>
+
+        <div class="score-list">
+          <div class="score-row">
+            <span class="s">8/10</span>
+            <span class="t">运动学基础 · 复习测验<br><small style="color:var(--text-3)">高中物理 · 7 月 20 日</small></span>
+            <div class="track ok"><b style="transform:scaleX(.8)"></b></div>
+            <span class="pill ok">已完成</span>
+          </div>
+          <div class="score-row">
+            <span class="s">6/10</span>
+            <span class="t">相互作用 · 复习测验<br><small style="color:var(--text-3)">高中物理 · 7 月 18 日</small></span>
+            <div class="track"><b style="transform:scaleX(.6);background:var(--warning)"></b></div>
+            <span class="pill ok">已完成</span>
+          </div>
+          <div class="score-row">
+            <span class="s">9/10</span>
+            <span class="t">力与运动 · 复习测验<br><small style="color:var(--text-3)">物理竞赛辅导 · 7 月 15 日</small></span>
+            <div class="track ok"><b style="transform:scaleX(.9)"></b></div>
+            <span class="pill ok">已完成</span>
+          </div>
+          <div class="score-row">
+            <span class="s" style="color:var(--text-3)">—</span>
+            <span class="t">能量守恒 · 复习任务<br><small style="color:var(--text-3)">高中物理 · 7 月 12 日 · 生成中断</small></span>
+            <div class="track"><b style="transform:scaleX(1);background:var(--danger)"></b></div>
+            <span class="pill bad">失败</span>
+          </div>
+        </div>
+
+        <div class="flow-note" style="margin-top:1.6rem">
+          <strong>教师视角：</strong>同一页面的行变为「任务类型 · 课程 · 版本 v2 · 已批准/已退回修改 + 完成时间」，
+          不显示分数与薄弱点——教师的成绩视图在每个学生的学习详情里（后续迭代）。
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= 教师 · 学情分析 ================= -->
+  <section class="annotation" id="t-analytics" style="margin-top:4rem">
+    <span class="tag">TEACHER · ANALYTICS</span>
+    <h2>教师 · 学情分析</h2>
+    <p>回答"班级哪里没学好、谁需要帮扶"。单课程维度聚合：班级知识点掌握榜按薄弱降序，学生表按得分率升序——排序本身就是洞察。</p>
+    <ul>
+      <li>色阶与全局状态色一致：&lt;60% 红、60–79% 琥珀、≥80% 绿</li>
+      <li>学生行点击可下钻到该生的历次作答明细（后续迭代）</li>
+      <li>数据来自现有 Attempt / Score.weaknesses，无新后端字段</li>
+    </ul>
+  </section>
+
+  <div class="browser">
+    <div class="browser-bar"><i></i><i></i><i></i><span>localhost:8080/#/analytics</span></div>
+    <div class="app">
+      <aside class="side">
+        <strong class="brand">教学工作台</strong>
+        <nav>
+          <a href="#t-home">工作台</a>
+          <a href="#t-approve">审批 <span class="n">2</span></a>
+          <a class="on" href="#t-analytics">学情</a>
+          <a href="#courses">课程</a>
+          <a href="#documents">资料</a>
+          <a href="#history">历史</a>
+        </nav>
+      </aside>
+      <main class="main">
+        <div class="topbar">
+          <div><small>教师空间</small><div class="who">王老师</div></div>
+          <span class="ghost-btn">退出登录</span>
+        </div>
+
+        <h1 class="page">学情分析</h1>
+        <p class="sub">按课程聚合的班级作答表现。</p>
+
+        <div class="filter-chips">
+          <span class="f-chip on">高中物理</span>
+          <span class="f-chip">物理竞赛辅导</span>
+          <span class="f-chip">初中科学衔接</span>
+        </div>
+
+        <div class="stat-row">
+          <div class="stat"><strong>74%</strong><span>班级平均得分率</span></div>
+          <div class="stat"><strong>89%</strong><span>测验完成率</span></div>
+          <div class="stat hot"><strong>4</strong><span>待帮扶学生</span></div>
+        </div>
+
+        <div class="sec-title"><h3>班级知识点掌握榜</h3><span>按全班错误率降序</span></div>
+        <div class="group-box" style="padding:1rem 1.1rem">
+          <div class="bar-list">
+            <div class="bar-row"><span class="k">受力分析</span><div class="track"><b class="lvl-low" style="transform:scaleX(.42)"></b></div><span class="v">42%</span></div>
+            <div class="bar-row"><span class="k">摩擦力方向判断</span><div class="track"><b class="lvl-low" style="transform:scaleX(.55)"></b></div><span class="v">55%</span></div>
+            <div class="bar-row"><span class="k">加速度计算</span><div class="track"><b class="lvl-mid" style="transform:scaleX(.68)"></b></div><span class="v">68%</span></div>
+            <div class="bar-row"><span class="k">牛顿第一定律</span><div class="track"><b class="lvl-mid" style="transform:scaleX(.77)"></b></div><span class="v">77%</span></div>
+            <div class="bar-row"><span class="k">匀变速公式</span><div class="track"><b class="lvl-high" style="transform:scaleX(.88)"></b></div><span class="v">88%</span></div>
+          </div>
+        </div>
+
+        <div class="sec-title"><h3>学生明细</h3><span>按平均得分率升序 · 需帮扶在前</span></div>
+        <table class="stu-table">
+          <thead>
+            <tr><th>学生</th><th>平均得分率</th><th>错误率</th><th>薄弱点</th><th>最近提交</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>陈晓</strong></td>
+              <td class="mono" style="color:var(--danger)">48%</td>
+              <td style="min-width:7rem"><div class="track"><b class="lvl-low" style="transform:scaleX(.52)"></b></div></td>
+              <td><div class="mini-chips"><span class="chip">受力分析</span><span class="chip">摩擦力</span></div></td>
+              <td style="color:var(--text-2)">2 小时前</td>
+            </tr>
+            <tr>
+              <td><strong>李航</strong></td>
+              <td class="mono" style="color:var(--warning)">65%</td>
+              <td><div class="track"><b class="lvl-mid" style="transform:scaleX(.35)"></b></div></td>
+              <td><div class="mini-chips"><span class="chip">加速度计算</span></div></td>
+              <td style="color:var(--text-2)">昨天</td>
+            </tr>
+            <tr>
+              <td><strong>小林</strong></td>
+              <td class="mono" style="color:var(--warning)">77%</td>
+              <td><div class="track"><b class="lvl-mid" style="transform:scaleX(.23)"></b></div></td>
+              <td><div class="mini-chips"><span class="chip">受力分析</span></div></td>
+              <td style="color:var(--text-2)">昨天</td>
+            </tr>
+            <tr>
+              <td><strong>周雨</strong></td>
+              <td class="mono" style="color:var(--success)">92%</td>
+              <td><div class="track"><b class="lvl-high" style="transform:scaleX(.08)"></b></div></td>
+              <td style="color:var(--text-3)">—</td>
+              <td style="color:var(--text-2)">3 天前</td>
+            </tr>
+          </tbody>
+        </table>
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= 学生 · 我的分析 ================= -->
+  <section class="annotation" id="s-analytics" style="margin-top:4rem">
+    <span class="tag student">STUDENT · ANALYTICS</span>
+    <h2>学生 · 我的分析</h2>
+    <p>回答"我在进步吗、该补哪里"。成绩趋势线 + 知识点掌握度（升序，最该补的在顶部）+ 薄弱点明细卡，每张卡都能一键生成针对性复习任务。</p>
+    <ul>
+      <li>趋势线为 SVG polyline，虚线为个人均值参考线</li>
+      <li>掌握度条形图与教师端共用同一组件与色阶</li>
+      <li>「生成针对性复习」复用现有复习任务创建对话框，预填知识点</li>
+    </ul>
+  </section>
+
+  <div class="browser">
+    <div class="browser-bar"><i></i><i></i><i></i><span>localhost:8080/#/me/analytics</span></div>
+    <div class="app">
+      <aside class="side">
+        <strong class="brand">教学工作台</strong>
+        <nav>
+          <a href="#s-home">学习</a>
+          <a href="#s-answer">任务</a>
+          <a class="on" href="#s-analytics">分析</a>
+          <a href="#documents">资料</a>
+          <a href="#history">历史</a>
+        </nav>
+      </aside>
+      <main class="main">
+        <div class="topbar">
+          <div><small>学生空间</small><div class="who">小林</div></div>
+          <span class="ghost-btn">退出登录</span>
+        </div>
+
+        <h1 class="page">我的分析</h1>
+        <p class="sub">近 10 次测验的表现与知识点掌握情况。</p>
+
+        <div class="stat-row">
+          <div class="stat"><strong>77%</strong><span>平均得分率</span></div>
+          <div class="stat"><strong>12</strong><span>累计测验</span></div>
+          <div class="stat hot"><strong>3</strong><span>薄弱知识点</span></div>
+        </div>
+
+        <div class="sec-title"><h3>成绩趋势</h3><span>近 10 次 · 虚线为均值</span></div>
+        <div class="trend-box">
+          <svg viewBox="0 0 640 180" role="img" aria-label="成绩趋势：最近 10 次测验得分率从 55% 上升到 85%">
+            <line x1="40" y1="20" x2="40" y2="150" stroke="#dde3df" />
+            <line x1="40" y1="150" x2="620" y2="150" stroke="#dde3df" />
+            <line x1="40" y1="72.5" x2="620" y2="72.5" stroke="#86918b" stroke-dasharray="5 5" stroke-width="1" />
+            <text x="608" y="66" text-anchor="end" font-size="10" fill="#86918b" font-family="ui-monospace,monospace">均值 77%</text>
+            <polyline
+              points="40,122 104,109 168,115 232,96 296,102 360,83 424,89 488,70 552,63 616,44"
+              fill="none" stroke="#183b35" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+            <g fill="#c2542e">
+              <circle cx="40" cy="122" r="3.5"/><circle cx="104" cy="109" r="3.5"/><circle cx="168" cy="115" r="3.5"/>
+              <circle cx="232" cy="96" r="3.5"/><circle cx="296" cy="102" r="3.5"/><circle cx="360" cy="83" r="3.5"/>
+              <circle cx="424" cy="89" r="3.5"/><circle cx="488" cy="70" r="3.5"/><circle cx="552" cy="63" r="3.5"/>
+              <circle cx="616" cy="44" r="4.5" stroke="#183b35" stroke-width="2"/>
+            </g>
+            <text x="616" y="30" text-anchor="end" font-size="11" font-weight="700" fill="#1c2420" font-family="ui-monospace,monospace">85%</text>
+          </svg>
+        </div>
+
+        <div class="sec-title"><h3>知识点掌握度</h3><span>升序 · 最该补的在顶部</span></div>
+        <div class="group-box" style="padding:1rem 1.1rem">
+          <div class="bar-list">
+            <div class="bar-row"><span class="k">受力分析</span><div class="track"><b class="lvl-low" style="transform:scaleX(.45)"></b></div><span class="v">45%</span></div>
+            <div class="bar-row"><span class="k">摩擦力方向判断</span><div class="track"><b class="lvl-mid" style="transform:scaleX(.62)"></b></div><span class="v">62%</span></div>
+            <div class="bar-row"><span class="k">加速度计算</span><div class="track"><b class="lvl-mid" style="transform:scaleX(.71)"></b></div><span class="v">71%</span></div>
+            <div class="bar-row"><span class="k">匀变速公式</span><div class="track"><b class="lvl-high" style="transform:scaleX(.9)"></b></div><span class="v">90%</span></div>
+            <div class="bar-row"><span class="k">牛顿第一定律</span><div class="track"><b class="lvl-high" style="transform:scaleX(.95)"></b></div><span class="v">95%</span></div>
+          </div>
+        </div>
+
+        <div class="sec-title"><h3>薄弱点明细</h3><span>来自最近 3 次测验</span></div>
+        <div class="course-grid" style="grid-template-columns:repeat(3,1fr)">
+          <div class="manage-card">
+            <strong>受力分析</strong>
+            <span class="sub2">建议先画受力图再列方程，注意斜面分解方向。</span>
+            <span class="btn ghost" style="justify-self:start">生成针对性复习 →</span>
+          </div>
+          <div class="manage-card">
+            <strong>摩擦力方向判断</strong>
+            <span class="sub2">用"相对运动趋势"判断静摩擦方向，勿凭直觉。</span>
+            <span class="btn ghost" style="justify-self:start">生成针对性复习 →</span>
+          </div>
+          <div class="manage-card">
+            <strong>加速度计算</strong>
+            <span class="sub2">核对单位统一后再代入 F=ma，注意矢量正负。</span>
+            <span class="btn ghost" style="justify-self:start">生成针对性复习 →</span>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div class="flow-note" style="max-width:60rem;margin-top:2.5rem">
+    <strong>实施提示：</strong>现有组件（TaskProgress / 状态徽章 / ContextPanel / dialog 体系）全部沿用；
+    新增工作量集中在 2 个角色首页 + 任务页"按状态切换布局"的调度逻辑。建议按方案文档第六节的
+    两期路线落地，第一期即可获得大部分交互收益。
+  </div>
+</div>
+
+</body>
+</html>

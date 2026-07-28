@@ -60,9 +60,10 @@ describe("course workspace", () => {
 
     const shellActions = [
       await screen.findByRole("link", { name: "课程" }),
-      screen.getByText("任务"),
-      screen.getByText("资料"),
-      screen.getByText("历史"),
+      screen.getByRole("link", { name: "工作台" }),
+      screen.getByRole("link", { name: "审批" }),
+      screen.getByRole("link", { name: "资料" }),
+      screen.getByRole("link", { name: "历史" }),
       screen.getByRole("button", { name: "退出登录" }),
       screen.getByRole("button", { name: "创建课程" }),
     ];

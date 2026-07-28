@@ -8,6 +8,7 @@ import {
   newIdempotencyKey,
   resumeTask,
   submitAttempt,
+  submitWrongBookSelection,
   type Task,
 } from "../../api/tasks";
 import { Problem } from "../auth/LoginPage";
@@ -52,6 +53,7 @@ export function TaskConsolePage() {
   const attemptKey = useRef(newIdempotencyKey()).current;
   const approvalKey = useRef(newIdempotencyKey()).current;
   const manualReviewKey = useRef(newIdempotencyKey());
+  const wrongBookKey = useRef(newIdempotencyKey());
   const attempt = useMutation({
     mutationFn: (answers: Array<{ exercise_id: string; answer: string }>) =>
       submitAttempt(taskId, answers, attemptKey),
@@ -95,6 +97,30 @@ export function TaskConsolePage() {
         attention: null,
       });
       await client.invalidateQueries({ queryKey: ["tasks"] });
+      await client.invalidateQueries({ queryKey: ["tasks", taskId] });
+    },
+  });
+  const wrongBookSelection = useMutation({
+    mutationFn: ({
+      selection,
+      selectedIds,
+    }: {
+      selection: "all" | "partial" | "none";
+      selectedIds: string[];
+    }) =>
+      submitWrongBookSelection(
+        taskId,
+        selection,
+        selectedIds,
+        wrongBookKey.current,
+      ),
+    onSuccess: async () => {
+      wrongBookKey.current = newIdempotencyKey();
+      client.setQueryData<Task>(["tasks", taskId], (current) =>
+        current
+          ? { ...current, status: "queued", waiting_reason: null }
+          : current,
+      );
       await client.invalidateQueries({ queryKey: ["tasks", taskId] });
     },
   });
@@ -216,6 +242,9 @@ export function TaskConsolePage() {
             decision.mutateAsync({ value, feedback })
           }
           onManualReview={(feedback) => manualReview.mutateAsync(feedback)}
+          onWrongBookSelection={(selection, selectedIds) =>
+            wrongBookSelection.mutateAsync({ selection, selectedIds })
+          }
           manualReviewRequested={manualReviewRequested}
         />
       </div>

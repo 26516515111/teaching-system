@@ -1,6 +1,7 @@
 """Celery configuration with late acknowledgements and delivery-safe retries."""
 
 import asyncio
+from datetime import timedelta
 from uuid import UUID
 
 from celery import Celery  # type: ignore[import-untyped]
@@ -22,7 +23,11 @@ celery_app.conf.update(
         "dispatch-transactional-outboxes": {
             "task": "teaching_learning.dispatch_outboxes",
             "schedule": 1.0,
-        }
+        },
+        "process-pending-documents": {
+            "task": "teaching_learning.process_pending_documents",
+            "schedule": 2.0,
+        },
     },
 )
 
@@ -35,6 +40,7 @@ celery_app.conf.update(
 def run_task_message(task_id: str, delivery_id: str) -> None:
     """Execute a fresh task through Task 13's PostgreSQL runner."""
 
+    # Celery 只负责传递任务 ID；真正的图构建、checkpoint 打开和执行由 jobs.py 完成。
     from teaching_learning.workflows.jobs import postgres_runner, run_delivery
 
     async def execute() -> None:
@@ -54,6 +60,7 @@ def resume_task_message(
 ) -> None:
     """Resume a checkpointed task with a persisted event envelope."""
 
+    # 恢复任务必须使用数据库 outbox 生成的事件，而不是直接信任前端提交的数据。
     from teaching_learning.tasks.events import ResumeEnvelope
     from teaching_learning.workflows.jobs import postgres_runner, run_delivery
 
@@ -69,15 +76,49 @@ def resume_task_message(
     asyncio.run(execute())
 
 
+@celery_app.task(
+    name="teaching_learning.rerun_task_after_manual_review",
+    acks_late=True,
+    reject_on_worker_lost=True,
+)  # type: ignore[untyped-decorator]
+def rerun_task_after_manual_review_message(
+    task_id: str, delivery_id: str, envelope: dict[str, object]
+) -> None:
+    """Rerun a terminal task with persisted human review feedback."""
+
+    # 人工复核重新派发的是原任务的新 delivery，反馈通过 envelope 注入原工作流状态。
+    from teaching_learning.workflows.jobs import (
+        ManualReviewEnvelope,
+        postgres_runner,
+        run_delivery,
+    )
+
+    async def execute() -> None:
+        async with postgres_runner() as runner:
+            await run_delivery(
+                UUID(task_id),
+                UUID(delivery_id),
+                runner=runner,
+                manual_review=ManualReviewEnvelope.model_validate(envelope),
+            )
+
+    asyncio.run(execute())
+
+
 @celery_app.task(name="teaching_learning.dispatch_outboxes")  # type: ignore[untyped-decorator]
 def dispatch_outboxes() -> int:
     """Publish new tasks and approval resumes using locked outbox batches."""
 
+    # 定时派发器扫描事务 outbox，将数据库中已经提交的事件可靠地投递到 Celery。
+    from teaching_learning.db import utc_now
     from teaching_learning.tasks.events import ResumeEnvelope
     from teaching_learning.workflows.jobs import (
         dispatch_attempt_resume_pending,
+        dispatch_manual_review_resume_pending,
         dispatch_pending,
         dispatch_resume_pending,
+        dispatch_wrong_book_selection_pending,
+        recover_stale_queued,
     )
 
     def publish_task(task_id: object, delivery_id: object) -> None:
@@ -93,10 +134,48 @@ def dispatch_outboxes() -> int:
             args=[str(task_id), str(delivery_id), envelope.model_dump(mode="json")],
         )
 
+    def publish_manual_review(
+        task_id: object, delivery_id: object, envelope: object
+    ) -> None:
+        from teaching_learning.workflows.jobs import ManualReviewEnvelope
+
+        validated = ManualReviewEnvelope.model_validate(envelope)
+        celery_app.send_task(
+            "teaching_learning.rerun_task_after_manual_review",
+            args=[
+                str(task_id),
+                str(delivery_id),
+                validated.model_dump(mode="json"),
+            ],
+        )
+
     async def execute() -> int:
         fresh = await dispatch_pending(publish_task)
+        recovered = await recover_stale_queued(
+            publish_task,
+            stale_before=utc_now() - timedelta(seconds=settings.queue_recovery_seconds),
+        )
         resumes = await dispatch_resume_pending(publish_resume)
         attempts = await dispatch_attempt_resume_pending(publish_resume)
-        return fresh + resumes + attempts
+        manual_reviews = await dispatch_manual_review_resume_pending(
+            publish_manual_review
+        )
+        wrong_book = await dispatch_wrong_book_selection_pending(publish_resume)
+        return fresh + recovered + resumes + attempts + manual_reviews + wrong_book
 
     return asyncio.run(execute())
+
+
+@celery_app.task(name="teaching_learning.process_pending_documents")  # type: ignore[untyped-decorator]
+def process_pending_documents_message() -> int:
+    """Consume documents that were durably stored in the pending state."""
+
+    from teaching_learning.providers.runtime import embedding_provider, object_storage
+    from teaching_learning.workflows.jobs import process_pending_documents
+
+    return asyncio.run(
+        process_pending_documents(
+            storage=object_storage(settings),
+            embedding_provider=embedding_provider(settings),
+        )
+    )

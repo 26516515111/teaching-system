@@ -8,7 +8,7 @@ import {
   waitForStatus,
 } from "./helpers";
 
-test("student answers, approves review, and downloads Markdown/PDF artifacts", async ({
+test("student approves review and downloads Markdown/PDF artifacts", async ({
   page,
 }) => {
   await login(page, { login: "mvp_student", password: "StudentMvp!2026" });
@@ -22,12 +22,6 @@ test("student answers, approves review, and downloads Markdown/PDF artifacts", a
   await page.getByRole("button", { name: "开始任务" }).click();
 
   await page.waitForURL("**/tasks/**");
-  await waitForStatus(page, "等待作答");
-
-  await page.locator("input[type=radio]").first().check();
-  await page.getByRole("button", { name: "提交答案" }).click();
-  await page.getByText("答案已提交，正在评分。").waitFor({ state: "visible" });
-
   await waitForStatus(page, "等待审批");
   await approveTask(page);
   await waitForStatus(page, "已完成");

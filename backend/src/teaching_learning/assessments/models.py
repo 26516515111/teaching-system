@@ -64,6 +64,15 @@ class Task(UUIDTimestampMixin, Base):
             "(owner_role = 'teacher' AND student_id IS NULL)",
             name="ck_tasks_owner_role_consistent",
         ),
+        CheckConstraint(
+            "task_type IS NULL OR "
+            "(owner_role = 'student' AND task_type IN "
+            "('student_review', 'review_material', 'teacher_homework', "
+            "'self_exercise')) OR "
+            "(owner_role = 'teacher' AND task_type IN "
+            "('teacher_prep', 'lesson_plan', 'teacher_exercise'))",
+            name="ck_tasks_role_task_type",
+        ),
         Index("ix_tasks_student_status", "student_id", "status"),
         Index("ix_tasks_owner_status", "owner_id", "owner_role", "status"),
     )
@@ -174,6 +183,28 @@ class Exercise(UUIDTimestampMixin, Base):
 
     task: Mapped[Task] = relationship(back_populates="exercises")
     answers: Mapped[list[Answer]] = relationship(back_populates="exercise")
+
+
+class WrongBookEntry(UUIDTimestampMixin, Base):
+    """学生明确选择保存的一道错题。"""
+
+    __tablename__ = "wrong_book_entries"
+    __table_args__ = (
+        UniqueConstraint(
+            "student_id", "exercise_id", name="uq_wrong_book_student_exercise"
+        ),
+        Index("ix_wrong_book_student_created", "student_id", "created_at"),
+    )
+
+    student_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    exercise_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("exercises.id", ondelete="CASCADE"), nullable=False
+    )
+    source_task_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False
+    )
 
 
 class AssessmentAttempt(UUIDTimestampMixin, Base):

@@ -13,6 +13,7 @@ from teaching_learning.workflows.common.contracts.events import ResumeEvent
 
 
 class HumanInterventionState(BaseModel):
+    """教师人工确认状态：输入被拒草稿，输出接受或继续修改的明确动作。"""
     model_config = ConfigDict(extra="forbid")
 
     thread_id: str
@@ -29,6 +30,7 @@ class HumanInterventionState(BaseModel):
 
 
 def await_teacher_action(state: HumanInterventionState) -> dict[str, object]:
+    # 输入版本和审批反馈并暂停；恢复输出教师动作；下一跳完成或进入修订。
     raw = interrupt(
         {
             "kind": "teacher_confirmation_required",
@@ -69,6 +71,7 @@ def await_teacher_action(state: HumanInterventionState) -> dict[str, object]:
 def route_human_action(
     state: HumanInterventionState,
 ) -> Literal["finalize", "revise"]:
+    # 输入教师动作，输出完成/修订路由；下一跳由上层教学计划图装配。
     return "finalize" if state.teacher_action == "approve_without_change" else "revise"
 
 

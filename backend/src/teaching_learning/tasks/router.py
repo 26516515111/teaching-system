@@ -19,17 +19,22 @@ from teaching_learning.tasks.schemas import (
     ManualReviewResumeResponse,
     TaskCreateRequest,
     TaskResponse,
+    WrongBookSelectionRequest,
+    WrongBookSelectionResponse,
 )
 from teaching_learning.tasks.service import (
     InvalidRoleTaskError,
     ManualReviewConflictError,
     ManualReviewStateError,
     TaskNotFoundError,
+    WrongBookSelectionConflictError,
+    WrongBookSelectionStateError,
     create_task,
     get_owned_task,
     get_owned_task_detail,
     list_owned_tasks,
     request_manual_review_resume,
+    request_wrong_book_selection,
 )
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
@@ -120,6 +125,47 @@ async def resume_needs_attention_task(
     )
     emit_audit_event(
         action="task.manual_review.resume",
+        outcome="success",
+        actor_id=user.id,
+        task_id=task_id,
+        request_id=get_request_id(),
+    )
+    return result.outbox
+
+
+@router.post(
+    "/{task_id}/wrong-book-selection",
+    response_model=WrongBookSelectionResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def select_wrong_book_questions(
+    task_id: UUID,
+    request: WrongBookSelectionRequest,
+    response: Response,
+    session: DbSession,
+    user: CurrentUser,
+    _csrf: CsrfToken,
+    idempotency_key: IdempotencyKey,
+) -> object:
+    # API 输入能力感知的选择，输出持久 outbox；下一跳由恢复 worker 发布事件。
+    try:
+        result = await request_wrong_book_selection(
+            session,
+            user,
+            task_id=task_id,
+            selection=request.selection,
+            requested_ids=request.selected_wrong_question_ids,
+            idempotency_key=idempotency_key.strip(),
+        )
+    except TaskNotFoundError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+    except (WrongBookSelectionStateError, WrongBookSelectionConflictError) as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    response.status_code = (
+        status.HTTP_202_ACCEPTED if result.created else status.HTTP_200_OK
+    )
+    emit_audit_event(
+        action="task.wrong_book.select",
         outcome="success",
         actor_id=user.id,
         task_id=task_id,

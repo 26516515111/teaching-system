@@ -123,6 +123,8 @@ async def _score_answer(
     submitted: str,
     subjective_scorer: SubjectiveScorer,
 ) -> tuple[Decimal, ScoringMethod, str, dict[str, object]]:
+    # 评分在服务端完成，学生提交只提供答案；结果中的 error_rate 和 evidence
+    # 会成为学生图 await_answer 节点恢复时使用的状态。
     possible = Decimal(str(exercise.max_score))
     if exercise.exercise_type is ExerciseType.OBJECTIVE:
         options = exercise.options
@@ -195,6 +197,8 @@ async def submit_attempt(
 ) -> AttemptResult:
     """Validate, score, and persist one complete attempt in one transaction."""
 
+    # 评分结果、每题答案、薄弱点和 AttemptResumeOutbox 一起提交，
+    # 确保工作流恢复时读取到的是完整的一次答题结果。
     if student.role is not UserRole.STUDENT:
         raise TaskNotFoundError("task_not_found")
     payload_hash = _request_hash(request)

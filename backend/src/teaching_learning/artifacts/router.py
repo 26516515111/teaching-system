@@ -11,7 +11,9 @@ from teaching_learning.artifacts.models import FORMAT_EXTENSIONS
 from teaching_learning.artifacts.service import SqlAlchemyArtifactRepository
 from teaching_learning.config import get_settings
 from teaching_learning.identity.dependencies import CurrentUser, DbSession
-from teaching_learning.providers.storage import LocalObjectStorage, UnsafeObjectKeyError
+from teaching_learning.providers.runtime import object_storage
+from teaching_learning.providers.storage import UnsafeObjectKeyError
+from teaching_learning.providers.storage_s3 import S3StorageError
 from teaching_learning.shared.audit import emit_audit_event
 from teaching_learning.shared.problems import get_request_id
 
@@ -26,10 +28,10 @@ async def download_artifact(
     artifact = await repository.get_downloadable_artifact(artifact_id, current_user.id)
     if artifact is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "artifact_not_found")
-    storage = LocalObjectStorage(get_settings().storage_root)
+    storage = object_storage(get_settings())
     try:
         data = storage.get_bytes(artifact.storage_key)
-    except (OSError, UnsafeObjectKeyError) as error:
+    except (OSError, S3StorageError, UnsafeObjectKeyError) as error:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "artifact_storage_unavailable"
         ) from error

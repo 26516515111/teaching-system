@@ -82,3 +82,57 @@ The local verification matrix was run on 2026-07-21: 368 backend tests, 22
 artifact renderer tests, 29 frontend unit tests, and two browser E2E journeys
 passed. The GitHub Actions workflow remains the authoritative verification on a
 fresh hosted runner.
+
+## Switch to real AI and object storage
+
+With `FAKE_PROVIDERS=false`, task execution uses Chat for course understanding
+and teacher/student content generation, while document ingestion uses the
+separate Embedding service. The two services may use different base URLs,
+models, and API keys.
+
+The default `FAKE_PROVIDERS=true` + `STORAGE_BACKEND=local` stack is for local
+demos only. To run against real OpenAI-compatible chat/embedding and an
+S3-compatible bucket, drop the relevant variables into `.env` and rebuild:
+
+```sh
+docker compose up -d --build api worker
+```
+
+Minimal `.env` for real providers (full list and tuning knobs in
+[`docs/guides/LLM配置说明.md`](docs/guides/LLM配置说明.md)):
+
+```env
+FAKE_PROVIDERS=false
+CHAT_API_KEY=chat-service-key
+CHAT_BASE_URL=https://chat-provider.example/v1
+CHAT_MODEL=chat-model-name
+EMBEDDING_API_KEY=embedding-service-key
+EMBEDDING_BASE_URL=https://embedding-provider.example/v1
+EMBEDDING_MODEL=embedding-model-name
+EMBEDDING_DIMENSION=4096
+TAVILY_API_KEY=tvly-...
+
+STORAGE_BACKEND=s3
+STORAGE_S3_ENDPOINT_URL=https://s3.example.com
+STORAGE_S3_BUCKET=teaching-learning-prod
+STORAGE_S3_REGION=us-east-1
+STORAGE_S3_ACCESS_KEY_ID=AKIA...
+STORAGE_S3_SECRET_ACCESS_KEY=...
+STORAGE_S3_USE_TLS=true
+STORAGE_S3_USE_PATH_STYLE=false
+```
+
+A bundled MinIO service is available for local/pre-prod S3 testing; it is
+opt-in via the `storage-s3` profile:
+
+```sh
+docker compose --profile storage-s3 up -d --build
+```
+
+Setting `APP_ENV=production` enables strict startup validation: any missing
+chat/embedding/tavily key, any non-S3 storage backend, or any missing S3
+bucket/credentials will refuse to boot. See
+[`docs/guides/启动与登录指南.md`](docs/guides/启动与登录指南.md) for the full startup guide
+and [`docs/guides/LLM配置说明.md`](docs/guides/LLM配置说明.md) for troubleshooting tables
+covering budget exhaustion, circuit-open errors, and migration from local to
+S3 storage.

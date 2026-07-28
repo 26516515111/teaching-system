@@ -21,7 +21,7 @@
 - Task 12-18 开发期间不派发规格审查 Agent 或代码审查 Agent，不执行跨仓库的全面审查，也不因 Minor/风格问题阻塞原型推进。
 - 实现 Agent 可以并行处理文件互不重叠的独立任务；同一模块或共享迁移必须串行，避免污染隔离 worktree。
 - 每个开发步骤仍需运行与改动直接相关的最小验证，例如目标测试文件、模块导入、迁移 head、TypeScript typecheck 或生产 build。轻量验证只证明当前改动可继续集成，不等同于完整测试通过。
-- 临时技术债、兼容性限制和未执行的验证必须记录在 `日志.md`；不得用删除测试、吞掉异常或绕过真实数据流的方式制造“可运行”假象。
+- 临时技术债、兼容性限制和未执行的验证必须记录在 `docs/project/日志.md`；不得用删除测试、吞掉异常或绕过真实数据流的方式制造“可运行”假象。
 
 ### 2. 最小 MVP 功能边界
 
@@ -65,7 +65,7 @@ MVP 必须在本地 Compose/Fake Provider 模式下跑通以下真实纵向闭�
 - 至少一个等待答案 checkpoint 和一个等待审批 checkpoint 能在后续请求中用相同 `thread_id` 恢复；
 - 至少一个学生产物和一个教师产物能够下载并由对应解析器打开；
 - 未发现阻断演示的 500、无限重试、重复版本、重复 artifact 或跨账号数据泄漏；
-- 结果与所有已知限制已写入 `日志.md` 和 README 的 MVP 运行章节。
+- 结果与所有已知限制已写入 `docs/project/日志.md` 和 README 的 MVP 运行章节。
 
 ### 6. 项目完成后的统一审查与测试
 
@@ -77,7 +77,7 @@ MVP 通过后继续完成计划中仍未实现或仅有原型实现的功能。�
 4. 执行后端全量 Pytest、Ruff、format、strict Mypy、迁移 upgrade/downgrade/drift；
 5. 执行前端全量 Vitest、typecheck、build 和 Playwright；
 6. 执行 Compose、worker 重启恢复、幂等重放、跨账号 404、引用真实性、安全与视觉回归；
-7. 所有整改完成后重新运行完整矩阵，最终结果写入 README、`日志.md` 和交付说明。
+7. 所有整改完成后重新运行完整矩阵，最终结果写入 README、`docs/project/日志.md` 和交付说明。
 
 ---
 
@@ -156,7 +156,7 @@ MVP 通过后继续完成计划中仍未实现或仅有原型实现的功能。�
 - Create: `frontend/tests/app.test.tsx`
 - Create: `frontend/tests/helpers.tsx`
 - Create: `Makefile`
-- Add: `pic/*.png`
+- Add: `docs/architecture/diagrams/*.png`
 
 - [ ] **Step 1: Write failing backend and frontend smoke tests**
 

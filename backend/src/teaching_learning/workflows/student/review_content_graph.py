@@ -41,6 +41,7 @@ class ReviewMaterialPersistence(Protocol):
 
 
 class ReviewMaterialState(BaseModel):
+    """复习资料状态：输入课程上下文，输出版本、审批结果或修订反馈。"""
     model_config = ConfigDict(extra="forbid")
 
     thread_id: str
@@ -65,6 +66,7 @@ class ReviewMaterialState(BaseModel):
 
 
 def generate_review_content(state: ReviewMaterialState) -> dict[str, object]:
+    # 输入课程片段和修订反馈，输出严格复习草稿；下一跳校验内容结构。
     sections = state.source_sections or [
         {
             "heading": "Selected context",
@@ -85,6 +87,7 @@ def generate_review_content(state: ReviewMaterialState) -> dict[str, object]:
 
 
 def validate_review_content(state: ReviewMaterialState) -> dict[str, object]:
+    # 输入复习草稿，输出校验状态；下一跳仅在合法时持久化版本。
     if not state.review_content or not state.review_content.get("sections"):
         return {"status": "failed", "error_code": "review_content_invalid"}
     return {"status": "pending"}
@@ -111,6 +114,7 @@ def make_persist_review_material(
 
 
 def await_review_approval(state: ReviewMaterialState) -> dict[str, object]:
+    # 输入持久化版本并暂停；恢复输出批准或修订状态；下一跳完成或重新生成。
     if state.version_id is None:
         return {"status": "failed", "error_code": "review_version_missing"}
     raw = interrupt(
@@ -158,6 +162,7 @@ def await_review_approval(state: ReviewMaterialState) -> dict[str, object]:
 def route_review_action(
     state: ReviewMaterialState,
 ) -> Literal["complete", "revise", "cancel", "wait"]:
+    # 输入审批恢复状态，输出完成/修订/取消/等待路由；下一跳保持单一业务动作。
     if state.status == "completed":
         return "complete"
     if state.status == "revising":
@@ -200,6 +205,7 @@ def build_review_material_graph(persistence: ReviewMaterialPersistence) -> Any:
 def route_review_search(state: StudentParentState) -> Literal["search", "review"]:
     """Keep web research opt-in; retrieval remains course-context based."""
 
+    # 输入显式联网开关和查询，输出检索/复习路由；默认下一跳直接使用课程上下文。
     enabled = state.get("search_enabled", False)
     query = state.get("search_query", "")
     return "search" if enabled and query.strip() else "review"

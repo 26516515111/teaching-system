@@ -1,18 +1,27 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BookOpen,
+  ClipboardCheck,
   ClipboardList,
+  GraduationCap,
   History,
+  LayoutDashboard,
   Library,
+  LineChart,
   LogOut,
 } from "lucide-react";
 import { useEffect } from "react";
 import { Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { App as CapacitorApp } from "@capacitor/app";
 
 import { getSession, logout, type User } from "../api/auth";
 import { ApiProblem } from "../api/client";
+import { listTasks } from "../api/tasks";
 import "./AppShell.css";
+import { ContextPanel } from "./ContextPanel";
 import { clearUserScopedQueries } from "./queryClient";
+import { isAndroidApp } from "../platform/mobile";
+import { isActionable } from "../features/tasks/taskMeta";
 
 export interface AppOutletContext {
   user: User;
@@ -48,28 +57,110 @@ export function AppShell({ user }: { user: User }) {
     },
   });
 
+  const tasks = useQuery({
+    queryKey: ["tasks"],
+    queryFn: listTasks,
+    refetchInterval: (query) =>
+      query.state.data?.some(
+        (task) =>
+          task.status === "queued" ||
+          task.status === "running" ||
+          task.status === "waiting_approval" ||
+          task.status === "waiting_answer",
+      )
+        ? 5_000
+        : false,
+  });
+  const actionable = (tasks.data ?? []).filter((task) =>
+    isActionable(task, user.role),
+  ).length;
+
+  const teacherLinks = [
+    {
+      to: "/workspace",
+      title: "工作台",
+      icon: <LayoutDashboard size={16} aria-hidden="true" />,
+    },
+    {
+      to: "/approvals",
+      title: "审批",
+      icon: <ClipboardCheck size={16} aria-hidden="true" />,
+      badge: actionable,
+    },
+    {
+      to: "/analytics",
+      title: "学情",
+      icon: <LineChart size={16} aria-hidden="true" />,
+    },
+    {
+      to: "/courses",
+      title: "课程",
+      icon: <BookOpen size={16} aria-hidden="true" />,
+    },
+    {
+      to: "/documents",
+      title: "资料",
+      icon: <Library size={16} aria-hidden="true" />,
+    },
+    {
+      to: "/history",
+      title: "历史",
+      icon: <History size={16} aria-hidden="true" />,
+    },
+  ];
+  const studentLinks = [
+    {
+      to: "/learn",
+      title: "学习",
+      icon: <GraduationCap size={16} aria-hidden="true" />,
+    },
+    {
+      to: "/tasks",
+      title: "任务",
+      icon: <ClipboardList size={16} aria-hidden="true" />,
+      badge: actionable,
+    },
+    {
+      to: "/me/analytics",
+      title: "分析",
+      icon: <LineChart size={16} aria-hidden="true" />,
+    },
+    {
+      to: "/documents",
+      title: "资料",
+      icon: <Library size={16} aria-hidden="true" />,
+    },
+    {
+      to: "/history",
+      title: "历史",
+      icon: <History size={16} aria-hidden="true" />,
+    },
+  ];
+  const links = user.role === "teacher" ? teacherLinks : studentLinks;
+
   return (
     <div className="app-shell">
       <SessionExpiryWatcher />
+      <AndroidLifecycle />
       <aside className="app-navigation" aria-label="主导航">
         <strong className="app-brand">教学工作台</strong>
         <nav className="app-nav-links">
-          <NavLink className="icon-label" to="/courses" title="课程">
-            <BookOpen size={16} aria-hidden="true" />
-            课程
-          </NavLink>
-          <span className="icon-label" aria-disabled="true" title="任务">
-            <ClipboardList size={16} aria-hidden="true" />
-            任务
-          </span>
-          <span className="icon-label" aria-disabled="true" title="资料">
-            <Library size={16} aria-hidden="true" />
-            资料
-          </span>
-          <span className="icon-label" aria-disabled="true" title="历史">
-            <History size={16} aria-hidden="true" />
-            历史
-          </span>
+          {links.map((link) => (
+            <NavLink
+              key={link.to}
+              className="icon-label"
+              to={link.to}
+              title={link.title}
+            >
+              {link.icon}
+              {link.title}
+              {link.badge ? (
+                <span className="nav-badge" aria-hidden="true">
+                  {link.badge}
+                </span>
+              ) : null}
+            </NavLink>
+          ))}
         </nav>
       </aside>
 
@@ -95,9 +186,7 @@ export function AppShell({ user }: { user: User }) {
       </main>
 
       <aside className="app-context" aria-label="上下文面板">
-        <p className="context-kicker">WORKSPACE</p>
-        <h2>当前工作</h2>
-        <p className="muted">选择课程以查看资料和后续任务。</p>
+        <ContextPanel />
       </aside>
     </div>
   );
@@ -136,6 +225,38 @@ function SessionExpiryWatcher() {
     return () => {
       unsubscribeQueries();
       unsubscribeMutations();
+    };
+  }, [client, navigate]);
+
+  return null;
+}
+
+function AndroidLifecycle() {
+  const client = useQueryClient();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!isAndroidApp) return;
+    let disposed = false;
+    const handles: Array<{ remove: () => Promise<void> }> = [];
+
+    void CapacitorApp.addListener("backButton", ({ canGoBack }) => {
+      if (canGoBack) navigate(-1);
+      else void CapacitorApp.exitApp();
+    }).then((handle) => {
+      if (disposed) void handle.remove();
+      else handles.push(handle);
+    });
+    void CapacitorApp.addListener("appStateChange", ({ isActive }) => {
+      if (isActive) void client.invalidateQueries();
+    }).then((handle) => {
+      if (disposed) void handle.remove();
+      else handles.push(handle);
+    });
+
+    return () => {
+      disposed = true;
+      handles.forEach((handle) => void handle.remove());
     };
   }, [client, navigate]);
 

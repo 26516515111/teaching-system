@@ -17,7 +17,6 @@ from teaching_learning.smoke import (  # noqa: E402
     SmokeError,
     csrf_headers,
     validate_docx,
-    validate_pptx,
 )
 
 
@@ -77,7 +76,7 @@ def main() -> None:
             headers=csrf_headers(client.cookies, origin),
             json={
                 "course_id": course_id,
-                "task_type": "teacher_prep",
+                "task_type": "lesson_plan",
                 "input": {
                     "topic": "Photosynthesis",
                     "source_sections": [
@@ -105,10 +104,7 @@ def main() -> None:
         completed = wait_status(client, task_id, {"completed"}, args.timeout)
         artifacts = completed["result"]["artifacts"]
         by_format = {artifact["format"]: artifact for artifact in artifacts}
-        for artifact_format, validator in {
-            "docx": validate_docx,
-            "pptx": validate_pptx,
-        }.items():
+        for artifact_format, validator in {"docx": validate_docx}.items():
             artifact = by_format.get(artifact_format)
             if artifact is None:
                 raise SmokeError(f"artifact_missing:{artifact_format}")

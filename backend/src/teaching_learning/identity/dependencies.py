@@ -18,14 +18,17 @@ DbSession = Annotated[AsyncSession, Depends(get_db_session)]
 async def get_current_user(
     session: DbSession,
     access_token: Annotated[str | None, Cookie()] = None,
+    authorization: Annotated[str | None, Header()] = None,
 ) -> User:
-    """Resolve the active user represented by the signed access cookie."""
+    """Resolve an active user from a Bearer token or the web access cookie."""
 
-    if access_token is None:
+    bearer_token = _bearer_token(authorization)
+    token = bearer_token if authorization is not None else access_token
+    if token is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "authentication required")
     try:
         user_id = decode_access_token(
-            access_token,
+            token,
             secret=get_settings().app_secret_key.get_secret_value(),
         )
     except AccessTokenError as error:
@@ -46,8 +49,12 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 async def require_csrf_token(
     csrf_token: Annotated[str | None, Cookie()] = None,
     x_csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    authorization: Annotated[str | None, Header()] = None,
 ) -> str:
-    """Enforce a matching double-submit CSRF cookie and request header."""
+    """Enforce CSRF for cookies; Bearer requests are not cookie-authenticated."""
+
+    if _bearer_token(authorization) is not None:
+        return "bearer"
 
     if (
         csrf_token is None
@@ -59,3 +66,12 @@ async def require_csrf_token(
 
 
 CsrfToken = Annotated[str, Depends(require_csrf_token)]
+
+
+def _bearer_token(authorization: str | None) -> str | None:
+    if authorization is None:
+        return None
+    scheme, separator, token = authorization.partition(" ")
+    if not separator or scheme.lower() != "bearer" or not token.strip():
+        return None
+    return token.strip()

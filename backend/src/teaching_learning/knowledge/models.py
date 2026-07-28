@@ -89,12 +89,6 @@ class DocumentChunk(UUIDTimestampMixin, Base):
             "length(btrim(text)) > 0", name="ck_document_chunks_text_nonempty"
         ),
         Index("ix_document_chunks_document_hash", "document_id", "content_hash"),
-        Index(
-            "ix_document_chunks_embedding_hnsw",
-            "embedding",
-            postgresql_using="hnsw",
-            postgresql_ops={"embedding": "vector_cosine_ops"},
-        ),
     )
 
     document_id: Mapped[UUID] = mapped_column(

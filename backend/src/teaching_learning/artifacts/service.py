@@ -88,6 +88,7 @@ class ArtifactService:
     async def render_approved(
         self, source_version_id: UUID, actor_id: UUID
     ) -> list[Artifact]:
+        # 制品生成只接受已审批且属于当前用户的版本；工作流生成的草稿不能直接导出。
         approved = await self.repository.get_approved_content(
             source_version_id, actor_id
         )
@@ -139,6 +140,7 @@ class SqlAlchemyArtifactRepository:
     async def get_approved_content(
         self, source_version_id: UUID, actor_id: UUID
     ) -> ApprovedContent | None:
+        # 这组 join 同时完成所有权、审批状态和版本匹配，是工作流结果进入下载层的安全边界。
         row = (
             await self.session.execute(
                 select(ContentVersion, Task.owner_role)

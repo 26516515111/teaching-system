@@ -60,3 +60,24 @@ class CourseMemberResponse(BaseModel):
     display_name: str
     role: UserRole
     joined_at: datetime
+
+
+class CourseKnowledgePointAnalytics(BaseModel):
+    knowledge_point: str
+    mastery_rate: float
+
+
+class CourseStudentAnalytics(BaseModel):
+    student_id: UUID
+    display_name: str
+    average_score_rate: float
+    error_rate: float
+    weaknesses: list[str]
+    last_submitted_at: datetime | None
+
+
+class CourseAnalyticsResponse(BaseModel):
+    average_score_rate: float
+    completion_rate: float
+    knowledge_points: list[CourseKnowledgePointAnalytics]
+    students: list[CourseStudentAnalytics]

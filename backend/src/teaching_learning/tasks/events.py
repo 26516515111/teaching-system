@@ -28,7 +28,7 @@ class ResumeEnvelope(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     event_id: UUID
-    kind: Literal["attempt_scored", "approval_decision"]
+    kind: Literal["attempt_scored", "approval_decision", "wrong_book_selection"]
     task_id: UUID
     version_id: UUID
     payload: dict[str, JsonValue]
@@ -54,6 +54,7 @@ class ResumeEnvelope(BaseModel):
         event_type = {
             "approval_decision": "approval_decision",
             "attempt_scored": "attempt_scored",
+            "wrong_book_selection": "wrong_book_selection",
         }[self.kind]
         payload = self.v2_payload if self.v2_payload is not None else self.payload
         return {
@@ -105,6 +106,30 @@ def attempt_resume_envelope(
             "error_rate": float(attempt.error_rate),
             "wrong_question_ids": [str(item) for item in (wrong_question_ids or [])],
         },
+    )
+
+
+def wrong_book_selection_resume_envelope(
+    *,
+    event_id: UUID,
+    task_id: UUID,
+    version_id: UUID,
+    selected_wrong_question_ids: list[UUID],
+) -> ResumeEnvelope:
+    """把持久化选择转换为 V2 错题子图恢复信封。"""
+
+    payload = {
+        "selected_wrong_question_ids": [
+            str(item) for item in selected_wrong_question_ids
+        ]
+    }
+    return ResumeEnvelope(
+        event_id=event_id,
+        kind="wrong_book_selection",
+        task_id=task_id,
+        version_id=version_id,
+        payload=payload,
+        v2_payload=payload,
     )
 
 

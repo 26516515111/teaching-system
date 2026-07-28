@@ -6,7 +6,7 @@ import math
 from collections.abc import Sequence
 from typing import Protocol
 
-EMBEDDING_DIMENSION = 1536
+EMBEDDING_DIMENSION = 4096
 
 
 class EmbeddingProvider(Protocol):

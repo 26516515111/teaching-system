@@ -9,6 +9,7 @@ from typing import TypedDict
 
 from sqlalchemy import select
 
+from teaching_learning.approvals.models import ContentVersion  # noqa: F401
 from teaching_learning.config import get_settings
 from teaching_learning.courses.models import (
     Course,
@@ -84,8 +85,8 @@ async def _user(*, username: str, role: UserRole) -> User:
 
 async def seed() -> dict[str, object]:
     settings = get_settings()
-    if not settings.fake_providers or settings.app_environment == "production":
-        raise RuntimeError("seed_requires_non_production_fake_providers")
+    if settings.app_environment == "production":
+        raise RuntimeError("seed_is_disabled_in_production")
     teacher = await _user(username="mvp_teacher", role=UserRole.TEACHER)
     student = await _user(username="mvp_student", role=UserRole.STUDENT)
     async with get_sessionmaker()() as session:
@@ -132,6 +133,7 @@ async def seed() -> dict[str, object]:
         )
         data = SEED_DOCUMENT_TEXT.encode("utf-8")
         storage = object_storage(settings)
+        embedder = embedding_provider(settings)
         key = storage.put_bytes("mvp-photosynthesis.txt", data)
         if document is None:
             document = Document(
@@ -143,7 +145,7 @@ async def seed() -> dict[str, object]:
                 storage_key=key,
                 state=DocumentState.READY,
                 error_summary=None,
-                ingestion_fingerprint="seed-fake-sha256-v1",
+                ingestion_fingerprint=f"seed-{embedder.model_key}",
             )
             session.add(document)
             await session.flush()
@@ -154,7 +156,7 @@ async def seed() -> dict[str, object]:
             )
         )
         if chunk is None:
-            vector = (await embedding_provider(settings).embed([SEED_DOCUMENT_TEXT]))[0]
+            vector = (await embedder.embed([SEED_DOCUMENT_TEXT]))[0]
             session.add(
                 DocumentChunk(
                     document_id=document.id,
@@ -166,6 +168,9 @@ async def seed() -> dict[str, object]:
                     embedding=vector,
                 )
             )
+        document.state = DocumentState.READY
+        document.error_summary = None
+        document.ingestion_fingerprint = f"seed-{embedder.model_key}"
         await session.commit()
         return {
             **seed_credentials(),

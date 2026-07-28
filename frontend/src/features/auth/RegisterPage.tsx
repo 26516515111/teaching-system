@@ -20,13 +20,14 @@ export function RegisterPage() {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const selectedRole = stringValue(data, "role") as UserRole;
     const request: RegistrationRequest = {
       email: stringValue(data, "email"),
       username: stringValue(data, "username"),
       password: stringValue(data, "password"),
-      role,
+      role: selectedRole,
       display_name: stringValue(data, "display_name"),
-      ...(role === "student"
+      ...(selectedRole === "student"
         ? {
             grade: stringValue(data, "grade"),
             learning_level: stringValue(data, "learning_level"),
@@ -48,7 +49,14 @@ export function RegisterPage() {
           <input id="email" name="email" type="email" required />
         </Field>
         <Field label="用户名">
-          <input id="username" name="username" required />
+          <input
+            id="username"
+            name="username"
+            required
+            minLength={3}
+            maxLength={32}
+            pattern="[A-Za-z0-9_]+"
+          />
         </Field>
         <Field label="显示名">
           <input id="display-name" name="display_name" required />

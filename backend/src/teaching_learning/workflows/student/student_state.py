@@ -11,6 +11,9 @@ StudentMode = Literal["review_material", "teacher_homework", "self_exercise"]
 
 
 class StudentParentState(TypedDict, total=False):
+    """学生父图 checkpoint 状态：输入身份/任务，输出能力结果和最终公开投影。"""
+
+    # mode 决定下一跳；version_id 与 processed_event_ids 共同保护跨中断恢复的一致性。
     role: Literal["student"]
     task_type: str
     mode: StudentMode

@@ -152,6 +152,15 @@ export interface ManualReviewResume {
   status: "pending" | "published";
   created_at: string;
 }
+export interface WrongBookSelection {
+  id: string;
+  task_id: string;
+  actor_id: string;
+  version_id: string;
+  selected_wrong_question_ids: string[];
+  status: "pending" | "published";
+  created_at: string;
+}
 
 export function createTask(
   courseId: string,
@@ -211,6 +220,26 @@ export function resumeTask(
     headers: { "Idempotency-Key": idempotencyKey },
     body: JSON.stringify({ feedback }),
   });
+}
+
+export function submitWrongBookSelection(
+  taskId: string,
+  selection: "all" | "partial" | "none",
+  selectedIds: string[],
+  idempotencyKey: string,
+) {
+  return apiFetch<WrongBookSelection>(
+    `/tasks/${taskId}/wrong-book-selection`,
+    {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify({
+        selection,
+        selected_wrong_question_ids:
+          selection === "partial" ? selectedIds : [],
+      }),
+    },
+  );
 }
 
 export function newIdempotencyKey(): string {

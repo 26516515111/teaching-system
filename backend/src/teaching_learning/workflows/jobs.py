@@ -1,67 +1,44 @@
-"""Idempotent workflow deliveries and transactional outbox dispatch."""
+"""生产 workflow runtime 装配与幂等 delivery 协调入口。"""
 
 from __future__ import annotations
 
 import hashlib
 import time
-from collections.abc import Callable
-from datetime import datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi.encoders import jsonable_encoder
 from langchain_core.runnables import RunnableLambda
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
-from sqlalchemy import func, select, text
+from pydantic import JsonValue
+from sqlalchemy import select, text
 
 import teaching_learning.courses.models  # noqa: F401
 import teaching_learning.knowledge.models  # noqa: F401
-from teaching_learning.approvals.models import Approval, ContentType, ResumeOutboxEvent
+from teaching_learning.approvals.models import ContentType, ContentVersion
 from teaching_learning.approvals.service import create_content_version
 from teaching_learning.artifacts.service import (
     ArtifactService,
     SqlAlchemyArtifactRepository,
 )
-from teaching_learning.assessments.models import (
-    Answer,
-    AssessmentAttempt,
-    AttemptResumeOutbox,
-    Exercise,
-    ExerciseType,
-    Task,
-)
+from teaching_learning.assessments.models import Exercise, ExerciseType, Task
 from teaching_learning.config import get_settings
 from teaching_learning.db import get_sessionmaker, utc_now
 from teaching_learning.identity.models import User
-from teaching_learning.knowledge.models import Document, DocumentState
-from teaching_learning.providers.embeddings import EmbeddingProvider
-from teaching_learning.providers.storage import LocalObjectStorage, ObjectStorage
+from teaching_learning.providers.runtime import (
+    chat_provider,
+    embedding_provider,
+    object_storage,
+)
 from teaching_learning.shared.metrics import (
     observe_approval_wait,
     observe_task_duration,
     record_task_delivery_retry,
     record_task_failure,
-    set_outbox_pending,
 )
-from teaching_learning.tasks.events import (
-    ResumeEnvelope,
-    append_progress,
-    approval_resume_envelope,
-    attempt_resume_envelope,
-)
-from teaching_learning.tasks.models import (
-    ManualReviewResumeOutbox,
-    TaskDelivery,
-    TaskDispatchOutbox,
-    TaskProgressEvent,
-)
-from teaching_learning.workflows.common.capabilities.ingestion_graph import (
-    IngestionDependencies,
-    build_ingestion_graph,
-)
+from teaching_learning.tasks.events import ResumeEnvelope, append_progress
+from teaching_learning.tasks.models import TaskDelivery, TaskProgressEvent
 from teaching_learning.workflows.common.jobs import (
     WorkflowDeliveryRunner,
-    publish_outbox_batch,
     run_workflow_delivery,
 )
 from teaching_learning.workflows.common.runner import PostgresWorkflowRunner
@@ -70,12 +47,42 @@ from teaching_learning.workflows.content_models import (
     StudentReviewContent,
     TeacherMaterialContent,
 )
+from teaching_learning.workflows.exercise_generation import (
+    ChatExerciseGenerator,
+    DeterministicExerciseGenerator,
+    SqlCourseContextLoader,
+)
+from teaching_learning.workflows.exercise_store import SqlExerciseSetStore
+from teaching_learning.workflows.ingestion_jobs import (
+    process_pending_documents as process_pending_documents,
+)
 from teaching_learning.workflows.legacy.parent_graph import build_parent_graph
 from teaching_learning.workflows.legacy.student_review_graph import (
     build_student_review_graph,
 )
 from teaching_learning.workflows.legacy.teacher_preparation_graph import (
     build_teacher_preparation_graph,
+)
+from teaching_learning.workflows.outbox_jobs import (
+    ManualReviewEnvelope as ManualReviewEnvelope,
+)
+from teaching_learning.workflows.outbox_jobs import (
+    dispatch_attempt_resume_pending as dispatch_attempt_resume_pending,
+)
+from teaching_learning.workflows.outbox_jobs import (
+    dispatch_manual_review_resume_pending as dispatch_manual_review_resume_pending,
+)
+from teaching_learning.workflows.outbox_jobs import (
+    dispatch_pending as dispatch_pending,
+)
+from teaching_learning.workflows.outbox_jobs import (
+    dispatch_resume_pending as dispatch_resume_pending,
+)
+from teaching_learning.workflows.outbox_jobs import (
+    dispatch_wrong_book_selection_pending as dispatch_wrong_book_selection_pending,
+)
+from teaching_learning.workflows.outbox_jobs import (
+    recover_stale_queued as recover_stale_queued,
 )
 from teaching_learning.workflows.student.review_content_graph import (
     build_review_content_graph,
@@ -99,21 +106,13 @@ from teaching_learning.workflows.teacher.lesson_plan_graph import (
 from teaching_learning.workflows.teacher.teacher_parent_graph import (
     build_teacher_parent_graph,
 )
+from teaching_learning.workflows.wrong_book_store import SqlWrongBookStore
 
 Runner = WorkflowDeliveryRunner
 
 
-class ManualReviewEnvelope(BaseModel):
-    """Persisted operator feedback used to rerun a terminal delivery once."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    event_id: UUID
-    feedback: str = Field(min_length=1, max_length=4000)
-
-
 class SqlContentPersistence:
-    """Persist Task 10/11 versions through the existing transactional service."""
+    """持久化复习/备课版本；输入草稿和证据，输出版本 ID，下一跳进入审批或完成。"""
 
     async def create_version(
         self,
@@ -144,18 +143,14 @@ class SqlContentPersistence:
                             task_id=task_id,
                             version_id=version.id,
                             exercise_type=ExerciseType.OBJECTIVE,
-                            prompt=(
-                                "Which statement best summarizes the review material?"
-                            ),
+                            prompt="下列哪一项最准确概括课程资料的核心概念？",
                             options=[
-                                "The core concept is explained by the course material.",
-                                "The course material contains no useful concept.",
+                                "课程资料解释了核心概念。",
+                                "课程资料没有可用概念。",
                             ],
-                            standard_answer=(
-                                "The core concept is explained by the course material."
-                            ),
+                            standard_answer="课程资料解释了核心概念。",
                             rubric=None,
-                            knowledge_point="core-concept",
+                            knowledge_point="核心概念",
                             max_score=10,
                         )
                     )
@@ -179,16 +174,28 @@ def _runtime_graph(checkpointer: object) -> object:
 
 
 def _workflow_runtime() -> WorkflowRuntime:
-    """Build the one runtime seam for legacy and role-specific graphs."""
+    """装配唯一生产 runtime；输入配置，输出按角色隔离且依赖完整的工作流。"""
 
     if not get_settings().workflow_architecture_v2:
         return WorkflowRuntime.legacy(_runtime_graph)
 
+    # 输入运行配置和 provider；输出按角色装配的 V2 runtime；
+    # 下一跳由 Postgres runner 执行。
     persistence = SqlContentPersistence()
     understanding: Any = RunnableLambda(lambda _state: {"needs_web_research": False})
     research: Any = RunnableLambda(lambda _state: {})
     teacher_lesson = build_teacher_preparation_graph(persistence)
     student_review = build_review_material_graph(persistence)
+    settings = get_settings()
+    embeddings = embedding_provider(settings)
+    context_loader = SqlCourseContextLoader(embeddings)
+    exercise_generator = (
+        DeterministicExerciseGenerator()
+        if settings.fake_providers
+        else ChatExerciseGenerator(chat_provider(settings))
+    )
+    exercise_store = SqlExerciseSetStore()
+    wrong_book_store = SqlWrongBookStore()
 
     def teacher_factory(checkpointer: Any) -> Any:
         lesson = build_lesson_plan_graph(
@@ -198,7 +205,11 @@ def _workflow_runtime() -> WorkflowRuntime:
         )
         return build_teacher_parent_graph(
             lesson_plan_graph=lesson,
-            teacher_exercise_graph=build_teacher_exercise_graph(),
+            teacher_exercise_graph=build_teacher_exercise_graph(
+                context_loader=context_loader,
+                question_generator=exercise_generator,
+                exercise_store=exercise_store,
+            ),
             checkpointer=checkpointer,
         )
 
@@ -210,8 +221,15 @@ def _workflow_runtime() -> WorkflowRuntime:
         )
         return build_student_parent_graph(
             review_material_graph=review,
-            teacher_homework_graph=build_teacher_homework_graph(),
-            self_exercise_graph=build_self_exercise_graph(),
+            teacher_homework_graph=build_teacher_homework_graph(
+                exercise_store, wrong_book_store.save
+            ),
+            self_exercise_graph=build_self_exercise_graph(
+                context_loader=context_loader,
+                question_generator=exercise_generator,
+                exercise_store=exercise_store,
+                wrong_question_saver=wrong_book_store.save,
+            ),
             checkpointer=checkpointer,
         )
 
@@ -259,8 +277,9 @@ async def run_delivery(
     resume: ResumeEnvelope | None = None,
     manual_review: ManualReviewEnvelope | None = None,
 ) -> dict[str, object]:
-    """Run one delivery exactly once, keyed by delivery and resume event IDs."""
+    """输入任务、delivery 或恢复事件，输出公开结果；下一跳写任务状态和进度。"""
 
+    # advisory lock 串行化同一任务；resume_event_id 去重，避免重复消费恢复事件。
     sessionmaker = get_sessionmaker()
     async with sessionmaker() as session:
         lock_id = _task_lock_id(task_id)
@@ -313,6 +332,8 @@ async def run_delivery(
             )
             try:
                 if resume is None:
+                    # 首次/人工复核输入任务快照，输出完整图结果；
+                    # 下一跳统一投影公开状态。
                     task_input = dict(task.input_snapshot)
                     if manual_review is not None:
                         previous = await session.scalar(
@@ -356,6 +377,8 @@ async def run_delivery(
                     )
                     encoded = jsonable_encoder(raw_result)
                 else:
+                    # 恢复输入持久化信封，按任务原架构适配 payload；
+                    # 下一跳从中断节点继续。
                     raw_architecture_version = task.input_snapshot.get(
                         "workflow_architecture_version"
                     )
@@ -402,7 +425,9 @@ async def run_delivery(
                     if not isinstance(encoded, dict):
                         raise RuntimeError("workflow_result_invalid")
                     result = dict(encoded)
-                    result["resume_payload"] = resume_payload
+                    # 对内部 delivery 结果保留 legacy 可读投影，
+                    # runner 已实际消费 V2 payload。
+                    result["resume_payload"] = resume.workflow_payload()
                 if resume is None:
                     if not isinstance(encoded, dict):
                         raise RuntimeError("workflow_result_invalid")
@@ -435,6 +460,7 @@ async def run_delivery(
                 )
                 raise
             public_status = str(result.get("status", "completed"))
+            # 图结果只允许映射到公开任务状态；输出写入 Task、Delivery 和 SSE 进度。
             if public_status not in {
                 "waiting_answer",
                 "waiting_approval",
@@ -445,10 +471,24 @@ async def run_delivery(
             completed_version_id = result.get("approved_version_id") or result.get(
                 "version_id"
             )
-            if public_status == "completed" and isinstance(completed_version_id, str):
+            version_type = None
+            if isinstance(completed_version_id, str):
+                version_type = await session.scalar(
+                    select(ContentVersion.content_type).where(
+                        ContentVersion.id == UUID(completed_version_id)
+                    )
+                )
+            if (
+                public_status == "completed"
+                and isinstance(completed_version_id, str)
+                and version_type in {
+                    ContentType.STUDENT_REVIEW,
+                    ContentType.TEACHER_MATERIAL,
+                }
+            ):
                 await ArtifactService(
                     SqlAlchemyArtifactRepository(session),
-                    LocalObjectStorage(get_settings().storage_root),
+                    object_storage(get_settings()),
                 ).render_approved(UUID(completed_version_id), owner.id)
             task = await session.get(Task, task_id)
             delivery = await session.get(TaskDelivery, persisted_delivery_id)
@@ -502,231 +542,3 @@ async def run_delivery(
             await session.execute(
                 text("SELECT pg_advisory_unlock(:id)"), {"id": lock_id}
             )
-
-
-PublishDelivery = Callable[[UUID, UUID], None]
-
-
-async def recover_stale_queued(
-    publish: PublishDelivery,
-    *,
-    stale_before: datetime,
-    batch_size: int = 20,
-) -> int:
-    """Republish queued tasks whose original outbox delivery became stale."""
-
-    sent = 0
-    async with get_sessionmaker()() as session:
-        rows = list(
-            await session.scalars(
-                select(TaskDispatchOutbox)
-                .join(Task, Task.id == TaskDispatchOutbox.task_id)
-                .where(
-                    TaskDispatchOutbox.status == "published",
-                    TaskDispatchOutbox.published_at <= stale_before,
-                    Task.status == "queued",
-                )
-                .order_by(TaskDispatchOutbox.published_at)
-                .limit(batch_size)
-                .with_for_update(skip_locked=True)
-            )
-        )
-        for row in rows:
-            try:
-                publish(row.task_id, row.delivery_id)
-            except Exception as error:
-                row.attempts += 1
-                row.last_error = (str(error) or error.__class__.__name__)[:4000]
-            else:
-                row.attempts += 1
-                row.last_error = None
-                row.published_at = utc_now()
-                sent += 1
-        await session.commit()
-    return sent
-
-
-async def process_pending_documents(
-    *,
-    storage: ObjectStorage,
-    embedding_provider: EmbeddingProvider,
-    batch_size: int = 10,
-) -> int:
-    """Process a locked batch of documents through the common ingestion graph."""
-
-    processed = 0
-    async with get_sessionmaker()() as session:
-        document_ids = list(
-            await session.scalars(
-                select(Document.id)
-                .where(Document.state == DocumentState.PENDING)
-                .order_by(Document.created_at, Document.id)
-                .limit(batch_size)
-                .with_for_update(skip_locked=True)
-            )
-        )
-        for document_id in document_ids:
-            await build_ingestion_graph(
-                IngestionDependencies(
-                    session=session,
-                    storage=storage,
-                    embedding_provider=embedding_provider,
-                )
-            ).ainvoke({"document_id": document_id})
-            processed += 1
-    return processed
-
-
-async def dispatch_pending(publish: PublishDelivery, *, batch_size: int = 20) -> int:
-    """Publish locked pending rows; replay after ambiguous failure is delivery-safe."""
-
-    sent = 0
-    sessionmaker = get_sessionmaker()
-    async with sessionmaker() as session:
-        rows = list(
-            await session.scalars(
-                select(TaskDispatchOutbox)
-                .where(TaskDispatchOutbox.status == "pending")
-                .order_by(TaskDispatchOutbox.created_at)
-                .limit(batch_size)
-                .with_for_update(skip_locked=True)
-            )
-        )
-        for row in rows:
-            try:
-                publish(row.task_id, row.delivery_id)
-            except Exception as error:
-                row.attempts += 1
-                row.last_error = (str(error) or error.__class__.__name__)[:4000]
-            else:
-                row.status = "published"
-                row.attempts += 1
-                row.last_error = None
-                row.published_at = utc_now()
-                sent += 1
-        remaining = await session.scalar(
-            select(func.count())
-            .select_from(TaskDispatchOutbox)
-            .where(TaskDispatchOutbox.status == "pending")
-        )
-        set_outbox_pending(int(remaining or 0))
-        await session.commit()
-    return sent
-
-
-async def dispatch_resume_pending(
-    publish: Callable[[UUID, UUID, ResumeEnvelope], None], *, batch_size: int = 20
-) -> int:
-    """Publish approval resumes under row locks; event IDs make replay safe."""
-
-    sent = 0
-    async with get_sessionmaker()() as session:
-        rows = list(
-            (
-                await session.execute(
-                    select(ResumeOutboxEvent, Approval)
-                    .join(Approval, Approval.id == ResumeOutboxEvent.approval_id)
-                    .where(ResumeOutboxEvent.status == "pending")
-                    .order_by(ResumeOutboxEvent.created_at)
-                    .limit(batch_size)
-                    .with_for_update(of=ResumeOutboxEvent, skip_locked=True)
-                )
-            ).tuples()
-        )
-        sent = publish_outbox_batch(
-            rows,
-            publish=lambda item: publish(
-                item[0].task_id,
-                uuid4(),
-                approval_resume_envelope(item[0], item[1]),
-            ),
-            mark_published=lambda item: setattr(item[0], "status", "published"),
-        )
-        await session.commit()
-    return sent
-
-
-async def dispatch_attempt_resume_pending(
-    publish: Callable[[UUID, UUID, ResumeEnvelope], None], *, batch_size: int = 20
-) -> int:
-    """Publish scored-attempt resumes from their transactional outbox."""
-
-    sent = 0
-    async with get_sessionmaker()() as session:
-        rows = list(
-            (
-                await session.execute(
-                    select(AttemptResumeOutbox, AssessmentAttempt)
-                    .join(
-                        AssessmentAttempt,
-                        AssessmentAttempt.id == AttemptResumeOutbox.attempt_id,
-                    )
-                    .where(AttemptResumeOutbox.status == "pending")
-                    .order_by(AttemptResumeOutbox.created_at)
-                    .limit(batch_size)
-                    .with_for_update(of=AttemptResumeOutbox, skip_locked=True)
-                )
-            ).tuples()
-        )
-        attempt_ids = [item[1].id for item in rows]
-        wrong_by_attempt: dict[UUID, list[UUID]] = {
-            attempt_id: [] for attempt_id in attempt_ids
-        }
-        if attempt_ids:
-            wrong_rows = (
-                await session.execute(
-                    select(Answer.attempt_id, Answer.exercise_id)
-                    .where(
-                        Answer.attempt_id.in_(attempt_ids),
-                        Answer.score < Answer.possible,
-                    )
-                    .order_by(Answer.attempt_id, Answer.exercise_id)
-                )
-            ).tuples()
-            for attempt_id, exercise_id in wrong_rows:
-                wrong_by_attempt[attempt_id].append(exercise_id)
-        sent = publish_outbox_batch(
-            rows,
-            publish=lambda item: publish(
-                item[0].task_id,
-                uuid4(),
-                attempt_resume_envelope(
-                    item[1],
-                    item[0].version_id,
-                    wrong_question_ids=wrong_by_attempt[item[1].id],
-                ),
-            ),
-            mark_published=lambda item: setattr(item[0], "status", "published"),
-        )
-        await session.commit()
-    return sent
-
-
-async def dispatch_manual_review_resume_pending(
-    publish: Callable[[UUID, UUID, ManualReviewEnvelope], None],
-    *,
-    batch_size: int = 20,
-) -> int:
-    """Publish persisted manual-review feedback from its transactional outbox."""
-
-    async with get_sessionmaker()() as session:
-        rows = list(
-            await session.scalars(
-                select(ManualReviewResumeOutbox)
-                .where(ManualReviewResumeOutbox.status == "pending")
-                .order_by(ManualReviewResumeOutbox.created_at)
-                .limit(batch_size)
-                .with_for_update(skip_locked=True)
-            )
-        )
-        sent = publish_outbox_batch(
-            rows,
-            publish=lambda row: publish(
-                row.task_id,
-                uuid4(),
-                ManualReviewEnvelope(event_id=row.id, feedback=row.feedback),
-            ),
-            mark_published=lambda row: setattr(row, "status", "published"),
-        )
-        await session.commit()
-    return sent

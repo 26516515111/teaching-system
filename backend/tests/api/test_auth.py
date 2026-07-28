@@ -60,6 +60,33 @@ def test_register_login_and_me(client: TestClient) -> None:
     assert client.get("/api/auth/me").json()["email"] == "student@example.test"
 
 
+def test_mobile_login_returns_bearer_for_protected_requests(
+    client: TestClient,
+) -> None:
+    registration = {
+        "email": "mobile_teacher@example.test",
+        "username": "mobile_teacher",
+        "password": "Correct-Horse-42",
+        "role": "teacher",
+        "display_name": "移动教师",
+        "subject": "数学",
+    }
+    assert client.post("/api/auth/register", json=registration).status_code == 201
+
+    response = client.post(
+        "/api/auth/mobile/login",
+        json={"login": "mobile_teacher", "password": "Correct-Horse-42"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["token_type"] == "bearer"
+    token = response.json()["access_token"]
+    client.cookies.clear()
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me.status_code == 200
+    assert me.json()["username"] == "mobile_teacher"
+
+
 def test_duplicate_identity_returns_conflict(client: TestClient) -> None:
     payload = {
         "email": "duplicate@example.test",

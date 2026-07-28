@@ -225,6 +225,31 @@ export function renderApp({
         );
       }
       if (
+        currentTask &&
+        url === `/api/tasks/${currentTask.id}/wrong-book-selection` &&
+        method === "POST"
+      ) {
+        const body = JSON.parse(String(init?.body)) as {
+          selection: "all" | "partial" | "none";
+          selected_wrong_question_ids: string[];
+        };
+        return jsonResponse(
+          {
+            id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            task_id: currentTask.id,
+            actor_id: currentTask.owner_id,
+            version_id: currentTask.version_id,
+            selected_wrong_question_ids:
+              body.selection === "all"
+                ? currentTask.action_context?.wrong_question_ids
+                : body.selected_wrong_question_ids,
+            status: "pending",
+            created_at: "2026-07-18T08:03:00Z",
+          },
+          202,
+        );
+      }
+      if (
         course &&
         url === `/api/courses/${course.id}/analytics` &&
         method === "GET"

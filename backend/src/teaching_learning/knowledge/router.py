@@ -33,7 +33,7 @@ from teaching_learning.knowledge.service import (
     validate_upload,
 )
 from teaching_learning.providers.runtime import object_storage
-from teaching_learning.providers.storage import LocalObjectStorage, ObjectStorage
+from teaching_learning.providers.storage import ObjectStorage
 from teaching_learning.shared.audit import emit_audit_event
 from teaching_learning.shared.problems import get_request_id
 
@@ -41,7 +41,7 @@ router = APIRouter(prefix="/api/courses", tags=["documents"])
 
 
 @lru_cache
-def get_object_storage() -> LocalObjectStorage:
+def get_object_storage() -> ObjectStorage:
     return object_storage(get_settings())
 
 

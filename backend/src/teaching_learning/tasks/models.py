@@ -84,6 +84,45 @@ class ManualReviewResumeOutbox(Base):
     )
 
 
+class WrongBookSelectionOutbox(Base):
+    """学生错题选择的事务恢复事件。"""
+
+    __tablename__ = "wrong_book_selection_outbox"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'published')",
+            name="ck_wrong_book_selection_outbox_status",
+        ),
+        UniqueConstraint(
+            "task_id",
+            "actor_id",
+            "idempotency_key",
+            name="uq_wrong_book_selection_idempotency",
+        ),
+        Index("ix_wrong_book_selection_pending", "status", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    task_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    version_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("content_versions.id", ondelete="RESTRICT"), nullable=False
+    )
+    selected_wrong_question_ids: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
 class TaskDelivery(Base):
     """One uniquely identified worker delivery or resume event result."""
 

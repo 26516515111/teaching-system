@@ -20,6 +20,7 @@ from teaching_learning.approvals.models import (
 from teaching_learning.approvals.schemas import ApprovalRequest
 from teaching_learning.assessments.models import Task
 from teaching_learning.identity.models import User, UserRole
+from teaching_learning.tasks.models import TaskProgressEvent
 from teaching_learning.workflows.content_models import VersionedContent
 
 MAX_CONTENT_JSON_BYTES = 262_144
@@ -101,6 +102,8 @@ async def create_content_version(
 ) -> ContentVersion:
     """Allocate a task-local version number and atomically make it current."""
 
+    # 节点生成的内容先经过 VersionedContent 校验，再以不可变版本保存；
+    # 保存成功后才把任务推进到 waiting_approval。
     normalized = _validate_content(content_type, content)
     try:
         await _lock(session, task_id)
@@ -194,7 +197,7 @@ async def get_approval(
     task = await _owned_task(session, user, task_id)
     if task is None:
         raise ApprovalTaskNotFoundError("task_not_found")
-    if task.status != "waiting_approval" or task.version_id is None:
+    if task.version_id is None:
         raise ApprovalStateError("task_not_waiting_approval")
     version = await session.scalar(
         select(ContentVersion).where(
@@ -211,6 +214,8 @@ async def get_approval(
             Approval.reviewer_id == user.id,
         )
     )
+    if task.status != "waiting_approval" and approval is None:
+        raise ApprovalStateError("task_not_waiting_approval")
     evidence = (
         await _approval_evidence(session, approval, created=False)
         if approval is not None
@@ -220,6 +225,7 @@ async def get_approval(
 
 
 def _build_outbox(approval: Approval) -> ResumeOutboxEvent:
+    # 审批决定和工作流恢复事件分开保存；outbox 让事务提交后再由 Celery 投递。
     event_id = uuid4()
     return ResumeOutboxEvent(
         id=event_id,
@@ -253,6 +259,8 @@ async def approve_content(
 ) -> ApprovalResult:
     """Persist decision, audit, and pending resume event in one transaction."""
 
+    # 审批、审计、恢复 outbox 和 queued 进度事件必须原子提交，
+    # 这样工作流不会在审批记录缺失时被错误恢复。
     rebuilt = ApprovalRequest.model_validate(
         request.model_dump(mode="python", warnings=False)
     )
@@ -321,7 +329,23 @@ async def approve_content(
             },
         )
         outbox = _build_outbox(approval)
-        session.add_all([audit, outbox])
+        next_event_id = (
+            await session.scalar(
+                select(func.max(TaskProgressEvent.event_id)).where(
+                    TaskProgressEvent.task_id == task.id
+                )
+            )
+            or 0
+        ) + 1
+        task.status = "queued"
+        task.error = None
+        progress = TaskProgressEvent(
+            task_id=task.id,
+            event_id=next_event_id,
+            kind="queued",
+            data={"status": "queued", "reason": "approval_decision"},
+        )
+        session.add_all([audit, outbox, progress])
         await session.flush()
         await session.commit()
         return ApprovalResult(approval, audit, outbox, True)

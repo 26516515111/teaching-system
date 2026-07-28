@@ -74,8 +74,8 @@ export function CourseListPage() {
     <section>
       <div className="course-heading">
         <div>
-          <h1 style={{ marginBottom: "0.25rem" }}>课程</h1>
-          <p style={{ marginTop: 0, color: "#5c667a" }}>管理课程与共享资料。</p>
+          <h1 className="page-title">课程</h1>
+          <p className="page-subtitle">管理课程与共享资料。</p>
         </div>
         {user.role === "teacher" ? (
           <button

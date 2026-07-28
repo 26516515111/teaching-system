@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from teaching_learning.approvals.models import ContentVersion
+from teaching_learning.approvals.models import ContentType, ContentVersion
 from teaching_learning.artifacts.service import SqlAlchemyArtifactRepository
 from teaching_learning.assessments.models import (
     AssessmentAttempt,
@@ -26,6 +26,7 @@ from teaching_learning.tasks.models import (
     TaskDelivery,
     TaskDispatchOutbox,
     TaskProgressEvent,
+    WrongBookSelectionOutbox,
 )
 from teaching_learning.tasks.schemas import (
     ContentVersionResult,
@@ -57,9 +58,23 @@ class ManualReviewConflictError(ValueError):
     pass
 
 
+class WrongBookSelectionStateError(ValueError):
+    pass
+
+
+class WrongBookSelectionConflictError(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class ManualReviewResumeResult:
     outbox: ManualReviewResumeOutbox
+    created: bool
+
+
+@dataclass(frozen=True)
+class WrongBookSelectionResult:
+    outbox: WrongBookSelectionOutbox
     created: bool
 
 
@@ -248,7 +263,11 @@ async def get_owned_task_detail(
                 ContentVersion.task_id == task.id,
             )
         )
-        if stored_version is not None:
+        # 题目集审计快照包含标准答案/rubric；学生接口只返回脱敏 ExerciseResult。
+        if (
+            stored_version is not None
+            and stored_version.content_type is not ContentType.EXERCISE_SET
+        ):
             validated = VersionedContent.model_validate(
                 {
                     "content_type": stored_version.content_type,
@@ -444,3 +463,95 @@ async def request_manual_review_resume(
         await session.rollback()
         raise
     return ManualReviewResumeResult(outbox, created=True)
+
+
+async def request_wrong_book_selection(
+    session: AsyncSession,
+    owner: User,
+    *,
+    task_id: UUID,
+    selection: str,
+    requested_ids: list[UUID],
+    idempotency_key: str,
+) -> WrongBookSelectionResult:
+    """校验等待能力并原子创建一次错题选择恢复事件。"""
+
+    # 输入任务读模型中的错题候选和学生决策；输出幂等 outbox；下一跳由 worker 恢复图。
+    task = await session.scalar(
+        select(Task)
+        .where(
+            Task.id == task_id,
+            Task.owner_id == owner.id,
+            Task.owner_role == UserRole.STUDENT,
+        )
+        .with_for_update()
+    )
+    if task is None:
+        raise TaskNotFoundError("task_not_found")
+    if task.version_id is None:
+        raise WrongBookSelectionStateError("task_version_required")
+    canonical = json.dumps(
+        {
+            "selection": selection,
+            "requested_ids": sorted(str(item) for item in requested_ids),
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    request_hash = hashlib.sha256(canonical.encode()).hexdigest()
+    existing = await session.scalar(
+        select(WrongBookSelectionOutbox).where(
+            WrongBookSelectionOutbox.task_id == task.id,
+            WrongBookSelectionOutbox.actor_id == owner.id,
+            WrongBookSelectionOutbox.idempotency_key == idempotency_key,
+        )
+    )
+    if existing is not None:
+        if existing.request_hash != request_hash:
+            raise WrongBookSelectionConflictError("idempotency_key_payload_mismatch")
+        return WrongBookSelectionResult(existing, created=False)
+    latest_delivery = (await _latest_deliveries(session, [task.id])).get(task.id)
+    reason, context = _waiting_action(task, latest_delivery)
+    available = context.wrong_question_ids if context is not None else []
+    if selection == "all":
+        selected = available
+    elif selection == "partial":
+        selected = list(dict.fromkeys(requested_ids))
+    elif selection == "none":
+        selected = []
+    else:
+        raise WrongBookSelectionStateError("invalid_wrong_book_selection")
+    if reason != "wrong_book_selection_required" or not available:
+        raise WrongBookSelectionStateError("task_not_waiting_wrong_book_selection")
+    if not set(selected).issubset(set(available)):
+        raise WrongBookSelectionStateError("invalid_wrong_question_selection")
+    outbox = WrongBookSelectionOutbox(
+        task_id=task.id,
+        actor_id=owner.id,
+        version_id=task.version_id,
+        selected_wrong_question_ids=[str(item) for item in selected],
+        idempotency_key=idempotency_key,
+        request_hash=request_hash,
+        status="pending",
+    )
+    next_event_id = (
+        await session.scalar(
+            select(func.max(TaskProgressEvent.event_id)).where(
+                TaskProgressEvent.task_id == task.id
+            )
+        )
+        or 0
+    ) + 1
+    session.add(outbox)
+    session.add(
+        TaskProgressEvent(
+            task_id=task.id,
+            event_id=next_event_id,
+            kind="queued",
+            data={"status": "queued", "reason": "wrong_book_selection"},
+        )
+    )
+    task.status = "queued"
+    await session.commit()
+    await session.refresh(outbox)
+    return WrongBookSelectionResult(outbox, created=True)

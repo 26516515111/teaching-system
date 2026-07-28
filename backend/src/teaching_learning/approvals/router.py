@@ -81,6 +81,7 @@ async def create_approval(
     csrf_token: CsrfToken,
     idempotency_key: IdempotencyKey,
 ) -> ApprovalResponse:
+    # 审批接口只写入审批、审计和恢复事件；图的继续执行由 Celery 消费 outbox。
     del csrf_token
     idempotency_key = idempotency_key.strip()
     if not idempotency_key:

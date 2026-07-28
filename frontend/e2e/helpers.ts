@@ -40,7 +40,7 @@ export async function approveTask(page: Page) {
 export const TEACHER = { login: "mvp_teacher", password: "TeacherMvp!2026" };
 export const STUDENT = { login: "mvp_student", password: "StudentMvp!2026" };
 
-/** Log in through the real UI and land on the courses page. */
+/** Log in through the real UI and land on the role-specific workspace. */
 export async function login(
   page: Page,
   creds: { login: string; password: string },
@@ -49,7 +49,9 @@ export async function login(
   await page.getByLabel("用户名或邮箱").fill(creds.login);
   await page.getByLabel("密码").fill(creds.password);
   await page.getByRole("button", { name: "登录" }).click();
-  await page.waitForURL("**/courses");
+  await page.waitForURL(
+    creds.login === TEACHER.login ? "**/workspace" : "**/learn",
+  );
 }
 
 /** Navigate into the first seeded course. */

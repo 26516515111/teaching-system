@@ -39,6 +39,7 @@ app.add_middleware(
     allow_methods=["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=[
         "Content-Type",
+        "Authorization",
         "Idempotency-Key",
         "Last-Event-ID",
         "X-CSRF-Token",

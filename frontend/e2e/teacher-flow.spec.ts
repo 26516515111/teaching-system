@@ -8,7 +8,7 @@ import {
   waitForStatus,
 } from "./helpers";
 
-test("teacher approves preparation and downloads DOCX/PPTX artifacts", async ({
+test("teacher approves lesson plan and downloads DOCX artifact", async ({
   page,
 }) => {
   await login(page, { login: "mvp_teacher", password: "TeacherMvp!2026" });
@@ -27,7 +27,5 @@ test("teacher approves preparation and downloads DOCX/PPTX artifacts", async ({
   await waitForStatus(page, "已完成");
 
   await expect(page.getByRole("link", { name: "下载 DOCX" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "下载 PPTX" })).toBeVisible();
   await expectArtifactDownload(page, "下载 DOCX", "docx");
-  await expectArtifactDownload(page, "下载 PPTX", "pptx");
 });

@@ -34,7 +34,7 @@ async def run_workflow_delivery(
     task_input: dict[str, object],
     thread_id: str,
 ) -> object:
-    """Invoke a graph without coupling the worker adapter to either role."""
+    """输入角色资料和任务快照，输出图结果；下一跳由 delivery 持久化公开状态。"""
 
     return await runner.invoke(
         profile=profile,
@@ -52,7 +52,7 @@ def publish_outbox_batch(
     publish: Callable[[OutboxItem], None],
     mark_published: Callable[[OutboxItem], None],
 ) -> int:
-    """Publish and mark a selected outbox batch in deterministic order."""
+    """输入锁定的 outbox 行，输出发布数量；成功项下一跳标记为 published。"""
 
     sent = 0
     for item in items:

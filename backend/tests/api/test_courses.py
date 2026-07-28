@@ -2,15 +2,26 @@ import asyncio
 import hashlib
 from collections.abc import AsyncIterator, Iterator
 from contextlib import ExitStack
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 
+from teaching_learning.assessments.models import (
+    Answer,
+    AssessmentAttempt,
+    Exercise,
+    ExerciseType,
+    ScoringMethod,
+    Task,
+    Weakness,
+)
 from teaching_learning.courses.service import join_course
 from teaching_learning.db import get_engine, get_sessionmaker
-from teaching_learning.identity.models import User
+from teaching_learning.identity.models import User, UserRole
 from teaching_learning.main import app
 from tests.factories import create_course, register_and_login
 from tests.support import ApiActors
@@ -69,6 +80,152 @@ def test_teacher_creates_course_and_student_joins(api: ApiActors) -> None:
 
     assert joined.status_code == 201
     assert joined.json()["course_id"] == created.json()["id"]
+
+
+async def _seed_course_analytics(api: ApiActors) -> str:
+    course = create_course(api.teacher)
+    first_student_id = api.student.get("/api/auth/me").json()["id"]
+    second_student_id = api.other_student.get("/api/auth/me").json()["id"]
+    for client in (api.student, api.other_student):
+        joined = client.post(
+            "/api/courses/join", json={"invite_code": course.invite_code}
+        )
+        assert joined.status_code == 201
+
+    now = datetime(2026, 7, 22, 8, 0, tzinfo=UTC)
+    async with get_sessionmaker()() as session:
+        first_task = Task(
+            course_id=course.id,
+            student_id=first_student_id,
+            owner_id=first_student_id,
+            owner_role=UserRole.STUDENT,
+            status="completed",
+        )
+        second_task = Task(
+            course_id=course.id,
+            student_id=second_student_id,
+            owner_id=second_student_id,
+            owner_role=UserRole.STUDENT,
+            status="waiting_answer",
+        )
+        session.add_all([first_task, second_task])
+        await session.flush()
+        vectors = Exercise(
+            task_id=first_task.id,
+            exercise_type=ExerciseType.OBJECTIVE,
+            prompt="Vector question",
+            standard_answer="B",
+            knowledge_point="vectors",
+            max_score=Decimal("5"),
+        )
+        proof = Exercise(
+            task_id=first_task.id,
+            exercise_type=ExerciseType.SUBJECTIVE,
+            prompt="Proof question",
+            rubric={"criteria": []},
+            knowledge_point="proof",
+            max_score=Decimal("5"),
+        )
+        session.add_all([vectors, proof])
+        await session.flush()
+        old_attempt = AssessmentAttempt(
+            task_id=first_task.id,
+            student_id=first_student_id,
+            round_number=1,
+            submitted_at=now - timedelta(days=1),
+            total_score=Decimal("2"),
+            total_possible=Decimal("10"),
+            error_rate=Decimal("0.8"),
+            idempotency_key="analytics-old",
+            request_hash="a" * 64,
+        )
+        latest_attempt = AssessmentAttempt(
+            task_id=first_task.id,
+            student_id=first_student_id,
+            round_number=2,
+            submitted_at=now,
+            total_score=Decimal("7"),
+            total_possible=Decimal("10"),
+            error_rate=Decimal("0.3"),
+            idempotency_key="analytics-latest",
+            request_hash="b" * 64,
+        )
+        session.add_all([old_attempt, latest_attempt])
+        await session.flush()
+        session.add_all(
+            [
+                Answer(
+                    attempt_id=latest_attempt.id,
+                    exercise_id=vectors.id,
+                    response="B",
+                    score=Decimal("5"),
+                    possible=Decimal("5"),
+                    scoring_method=ScoringMethod.RULE,
+                    reason="correct",
+                    criterion_evidence={},
+                ),
+                Answer(
+                    attempt_id=latest_attempt.id,
+                    exercise_id=proof.id,
+                    response="partial",
+                    score=Decimal("2"),
+                    possible=Decimal("5"),
+                    scoring_method=ScoringMethod.RUBRIC,
+                    reason="partial",
+                    criterion_evidence={},
+                ),
+                Weakness(
+                    attempt_id=latest_attempt.id,
+                    knowledge_point="proof",
+                    earned=Decimal("2"),
+                    possible=Decimal("5"),
+                    score_ratio=Decimal("0.4"),
+                    remediation="Review proof structure",
+                ),
+            ]
+        )
+        await session.commit()
+    return str(course.id)
+
+
+def test_course_analytics_aggregates_latest_attempts(api: ApiActors) -> None:
+    course_id = asyncio.run(_seed_course_analytics(api))
+    response = api.teacher.get(f"/api/courses/{course_id}/analytics")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["average_score_rate"] == 0.7
+    assert payload["completion_rate"] == 0.5
+    assert payload["knowledge_points"] == [
+        {"knowledge_point": "proof", "mastery_rate": 0.4},
+        {"knowledge_point": "vectors", "mastery_rate": 1.0},
+    ]
+    assert [student["average_score_rate"] for student in payload["students"]] == [
+        0.0,
+        0.7,
+    ]
+    assert payload["students"][0]["last_submitted_at"] is None
+    assert payload["students"][1]["weaknesses"] == ["proof"]
+    assert payload["students"][1]["last_submitted_at"] == "2026-07-22T08:00:00Z"
+
+
+def test_course_analytics_rejects_non_owner_and_student(api: ApiActors) -> None:
+    course = create_course(api.teacher)
+    assert (
+        api.other_teacher.get(f"/api/courses/{course.id}/analytics").status_code == 403
+    )
+    assert api.student.get(f"/api/courses/{course.id}/analytics").status_code == 403
+
+
+def test_course_analytics_returns_empty_aggregates(api: ApiActors) -> None:
+    course = create_course(api.teacher)
+    response = api.teacher.get(f"/api/courses/{course.id}/analytics")
+    assert response.status_code == 200
+    assert response.json() == {
+        "average_score_rate": 0.0,
+        "completion_rate": 0.0,
+        "knowledge_points": [],
+        "students": [],
+    }
 
 
 def test_student_cannot_create_course(api: ApiActors) -> None:

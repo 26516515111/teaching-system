@@ -23,6 +23,7 @@ _JSON: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 def thread_config(thread_id: str) -> dict[str, dict[str, str]]:
     """Build the single checkpoint configuration used by invoke and resume."""
 
+    # 输入外部 thread_id，输出 LangGraph checkpoint 配置；invoke/resume 共用同一线程。
     normalized = thread_id.strip()
     if not normalized:
         raise ValueError("thread_id_required")
@@ -34,6 +35,7 @@ def snapshot_invocation(
 ) -> dict[str, Any]:
     """Copy and validate authenticated identity plus caller task input once."""
 
+    # 输入认证资料和任务快照，输出不可变 JSON 状态；下一跳进入角色父图校验节点。
     profile_snapshot = _JSON.validate_python(deepcopy(profile))
     task_snapshot = _JSON.validate_python(deepcopy(task_input))
     if not isinstance(profile_snapshot, dict) or not isinstance(task_snapshot, dict):
@@ -75,6 +77,7 @@ class WorkflowRunner:
         task_input: dict[str, object],
         thread_id: str,
     ) -> dict[str, Any]:
+        # 首次执行输入身份与任务，输出公开状态或等待能力；下一跳由图内路由决定。
         state = snapshot_invocation(profile, task_input)
         result = await self._graph.ainvoke(state, config=thread_config(thread_id))
         return _surface_interrupt(result)
@@ -82,6 +85,8 @@ class WorkflowRunner:
     async def resume(
         self, resume_payload: dict[str, object], *, thread_id: str
     ) -> dict[str, Any]:
+        # 恢复输入服务端持久化事件，输出恢复后的公开状态；
+        # 下一跳从 checkpoint 中断点继续。
         payload = _JSON.validate_python(deepcopy(resume_payload))
         result = await self._graph.ainvoke(
             Command(resume=payload), config=thread_config(thread_id)
@@ -92,6 +97,7 @@ class WorkflowRunner:
 def _surface_interrupt(result: dict[str, Any]) -> dict[str, Any]:
     """Expose a nested subgraph wait as the parent task's public status."""
 
+    # 输入可能嵌套的 interrupt，输出前端能力感知状态；下一跳等待对应 API 提交事件。
     raw_result = result
     interrupts = raw_result.get("__interrupt__")
     if not interrupts:
@@ -177,6 +183,7 @@ class PostgresWorkflowRunner:
     def _runner(
         self, role: str | None, architecture_version: int | None
     ) -> WorkflowRunner:
+        # 输入持久化架构版本和角色，输出唯一编译图；旧任务仍走 legacy，新任务走 V2。
         graph = self._require_runtime().graph(role, architecture_version)
         return WorkflowRunner(graph)
 
@@ -206,6 +213,8 @@ class PostgresWorkflowRunner:
         role: Literal["student", "teacher"] | None = None,
         architecture_version: int | None = None,
     ) -> dict[str, Any]:
+        # 输入 outbox 恢复信封，按原任务版本选择图；
+        # 下一跳从 PostgreSQL checkpoint 继续。
         return await self._runner(role, architecture_version).resume(
             resume_payload, thread_id=thread_id
         )

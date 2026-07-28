@@ -11,6 +11,7 @@ from teaching_learning.courses.policies import (
     require_teacher,
 )
 from teaching_learning.courses.schemas import (
+    CourseAnalyticsResponse,
     CourseCreatedResponse,
     CourseCreateRequest,
     CourseMemberResponse,
@@ -23,6 +24,7 @@ from teaching_learning.courses.service import (
     CourseNotFoundError,
     create_course,
     get_course,
+    get_course_analytics,
     join_course,
     list_course_members,
     list_visible_courses,
@@ -108,6 +110,20 @@ async def join(
         },
     )
     return MembershipResponse.model_validate(result.membership)
+
+
+@router.get("/{course_id}/analytics", response_model=CourseAnalyticsResponse)
+async def analytics(
+    course_id: UUID, session: DbSession, user: CurrentUser
+) -> CourseAnalyticsResponse:
+    try:
+        course = await get_course(session, course_id)
+        require_course_teacher(course, user)
+    except CourseNotFoundError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+    except ForbiddenError as error:
+        raise _forbidden(error) from error
+    return await get_course_analytics(session, course)
 
 
 @router.get("/{course_id}", response_model=CourseResponse)

@@ -8,6 +8,27 @@ export interface Course {
   grade: string;
 }
 
+export interface CourseKnowledgePointAnalytics {
+  knowledge_point: string;
+  mastery_rate: number;
+}
+
+export interface CourseStudentAnalytics {
+  student_id: string;
+  display_name: string;
+  average_score_rate: number;
+  error_rate: number;
+  weaknesses: string[];
+  last_submitted_at: string | null;
+}
+
+export interface CourseAnalytics {
+  average_score_rate: number;
+  completion_rate: number;
+  knowledge_points: CourseKnowledgePointAnalytics[];
+  students: CourseStudentAnalytics[];
+}
+
 export interface CreatedCourse extends Course {
   invite_code: string;
 }
@@ -48,6 +69,10 @@ export function getCourse(courseId: string): Promise<Course> {
   return apiFetch<Course>(`/courses/${courseId}`);
 }
 
+export function getCourseAnalytics(courseId: string): Promise<CourseAnalytics> {
+  return apiFetch<CourseAnalytics>(`/courses/${courseId}/analytics`);
+}
+
 export function createCourse(
   request: CourseCreateRequest,
 ): Promise<CreatedCourse> {
@@ -62,6 +87,17 @@ export function joinCourse(inviteCode: string): Promise<Membership> {
     method: "POST",
     body: JSON.stringify({ invite_code: inviteCode }),
   });
+}
+
+export function rotateCourseInvite(
+  courseId: string,
+): Promise<{ invite_code: string }> {
+  return apiFetch<{ invite_code: string }>(
+    `/courses/${courseId}/invite/rotate`,
+    {
+      method: "POST",
+    },
+  );
 }
 
 export function listDocuments(courseId: string): Promise<CourseDocument[]> {

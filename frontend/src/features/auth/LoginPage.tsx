@@ -16,7 +16,7 @@ export function LoginPage() {
     onSuccess: async () => {
       clearUserScopedQueries(client);
       await client.fetchQuery({ queryKey: ["session"], queryFn: getSession });
-      await navigate("/courses", { replace: true });
+      await navigate("/", { replace: true });
     },
   });
 

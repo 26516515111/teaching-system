@@ -74,7 +74,7 @@ def main() -> None:
             headers=csrf_headers(client.cookies, origin),
             json={
                 "course_id": course_id,
-                "task_type": "student_review",
+                "task_type": "review_material",
                 "input": {
                     "learning_goal": "Review photosynthesis",
                     "source_sections": [
@@ -87,27 +87,9 @@ def main() -> None:
             },
         ).json()
         task_id = created["id"]
-        waiting_answer = wait_status(client, task_id, {"waiting_answer"}, args.timeout)
-        exercises = waiting_answer["result"]["exercises"]
-        if not exercises:
-            raise SmokeError("exercises_missing")
-        answers = []
-        for exercise in exercises:
-            options = exercise.get("options")
-            if not options:
-                raise SmokeError("objective_options_missing")
-            answers.append({"exercise_id": exercise["id"], "answer": options[0]})
-        request(
-            client,
-            "POST",
-            f"/api/tasks/{task_id}/attempts",
-            headers={
-                **csrf_headers(client.cookies, origin),
-                "Idempotency-Key": f"student-answer-{task_id}",
-            },
-            json={"answers": answers},
+        waiting_approval = wait_status(
+            client, task_id, {"waiting_approval"}, args.timeout
         )
-        wait_status(client, task_id, {"waiting_approval"}, args.timeout)
         approval = request(client, "GET", f"/api/tasks/{task_id}/approval").json()
         request(
             client,
@@ -138,7 +120,7 @@ def main() -> None:
             print(f"artifact_id={artifact['id']} format={artifact_format}")
         print(
             f"student_smoke=ok task_id={task_id} "
-            f"thread_id={waiting_answer['thread_id']}"
+            f"thread_id={waiting_approval['thread_id']}"
         )
 
 

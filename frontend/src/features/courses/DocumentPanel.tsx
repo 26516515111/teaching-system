@@ -72,10 +72,34 @@ export function DocumentPanel({
       <ul className="document-list">
         {documents.data?.map((document) => (
           <li key={document.id} className="document-row">
-            <span className="document-filename">
-              {document.original_filename}
+            <div className="document-file">
+              <span className="document-filename">
+                {document.original_filename}
+              </span>
+              {document.state !== "ready" && (
+                <div
+                  className={`progress-track progress-track-sm doc-progress-${document.state}`}
+                  role="progressbar"
+                  aria-label={`解析进度：${stateLabel[document.state]}`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={stateProgress[document.state]}
+                >
+                  <div
+                    className="progress-fill"
+                    style={{
+                      transform: `scaleX(${stateProgress[document.state] / 100})`,
+                    }}
+                  />
+                  {document.state === "processing" && (
+                    <div className="progress-shimmer" />
+                  )}
+                </div>
+              )}
+            </div>
+            <span className={`doc-status doc-status-${document.state}`}>
+              {stateLabel[document.state]}
             </span>
-            <span>{stateLabel[document.state]}</span>
             {canManage && (
               <button
                 className="icon-label"
@@ -101,4 +125,11 @@ const stateLabel: Record<DocumentState, string> = {
   processing: "处理中",
   ready: "已就绪",
   failed: "处理失败",
+};
+
+const stateProgress: Record<DocumentState, number> = {
+  pending: 30,
+  processing: 70,
+  ready: 100,
+  failed: 100,
 };

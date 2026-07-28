@@ -3,13 +3,16 @@
 import hashlib
 from collections.abc import Sequence
 
+from teaching_learning.providers.embeddings import EMBEDDING_DIMENSION
 from teaching_learning.providers.search import SearchResult
 
 
 class FakeEmbeddingProvider:
     """Deterministically embed text without network calls."""
 
-    def __init__(self, dimension: int = 1536, model_key: str = "fake-v1") -> None:
+    def __init__(
+        self, dimension: int = EMBEDDING_DIMENSION, model_key: str = "fake-v1"
+    ) -> None:
         self.dimension = dimension
         self.model_key = model_key
         self.calls: list[list[str]] = []

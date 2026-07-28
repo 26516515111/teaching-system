@@ -13,6 +13,7 @@ from teaching_learning.workflows.common.contracts.events import ResumeEvent
 
 
 class ApprovalState(BaseModel):
+    """审批状态：输入内容版本，输出经身份和幂等校验的审批决定。"""
     model_config = ConfigDict(extra="forbid")
 
     thread_id: str
@@ -29,6 +30,7 @@ class ApprovalState(BaseModel):
 
 
 def await_approval(state: ApprovalState) -> dict[str, object]:
+    # 输入待审批版本并暂停；恢复输出审批决定；下一跳由调用方按决定路由。
     raw = interrupt(
         {
             "kind": "approval_required",

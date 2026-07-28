@@ -146,6 +146,7 @@ describe("workflow console", () => {
       waiting_reason: "wrong_book_selection_required",
       action_context: { wrong_question_ids: ["wrong-1", "wrong-2"] },
     });
+    const user = userEvent.setup();
     const { fetchMock } = renderApp({
       user: studentUser(),
       task: current,
@@ -157,6 +158,19 @@ describe("workflow console", () => {
     ).toBeVisible();
     expect(screen.getAllByText("选择要保存的错题").length).toBeGreaterThan(0);
     expect(screen.getByText(/本次有 2 道错题/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "保存所选错题" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/tasks/${current.id}/wrong-book-selection`,
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({
+            selection: "all",
+            selected_wrong_question_ids: [],
+          }),
+        }),
+      ),
+    );
     expect(
       fetchMock.mock.calls.some(
         ([url]) => url === `/api/tasks/${current.id}/approval`,

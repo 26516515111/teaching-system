@@ -8,7 +8,11 @@
   },
   "packageManager": "npm@11.9.0",
   "scripts": {
+    "android:apk": "npm run android:sync && cd android && gradlew.bat assembleDebug",
+    "android:open": "cap open android",
+    "android:sync": "npm run build:android && cap sync android",
     "build": "tsc --noEmit && vite build",
+    "build:android": "tsc --noEmit && vite build --mode android",
     "e2e": "playwright test",
     "format": "prettier --check \"src/**/*.{ts,tsx}\" \"tests/**/*.{ts,tsx}\" \"e2e/**/*.ts\" playwright.config.ts eslint.config.js index.html vite.config.ts package.json tsconfig.json",
     "lint": "eslint .",
@@ -16,6 +20,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@capacitor/android": "^8.4.2",
+    "@capacitor/app": "^8.1.1",
+    "@capacitor/core": "^8.4.2",
+    "@capacitor/filesystem": "^8.1.2",
+    "@capacitor/preferences": "^8.0.1",
+    "@capacitor/share": "^8.0.1",
     "@tanstack/react-query": "^5.101.2",
     "lucide-react": "^1.24.0",
     "react": "^19.2.7",
@@ -23,6 +33,7 @@
     "react-router-dom": "^7.18.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.4.2",
     "@playwright/test": "^1.61.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",

@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from teaching_learning.approvals.models import ContentType
+from teaching_learning.workflows.common.contracts.exercises import ExerciseDraft
 
 
 class StrictContentModel(BaseModel):
@@ -172,8 +173,17 @@ class TeacherMaterialContent(StrictContentModel):
         return self
 
 
+class ExerciseSetContent(StrictContentModel):
+    """可评分题目版本；Exercise 行是查询模型，本内容是不可变审计快照。"""
+
+    audience: Literal["exercise"]
+    title: str = Field(min_length=1, max_length=200)
+    questions: list[ExerciseDraft] = Field(min_length=1, max_length=100)
+
+
 RoleContent = Annotated[
-    StudentReviewContent | TeacherMaterialContent, Field(discriminator="audience")
+    StudentReviewContent | TeacherMaterialContent | ExerciseSetContent,
+    Field(discriminator="audience"),
 ]
 
 
@@ -190,6 +200,7 @@ class VersionedContent(StrictContentModel):
         expected = {
             ContentType.STUDENT_REVIEW: "student",
             ContentType.TEACHER_MATERIAL: "teacher",
+            ContentType.EXERCISE_SET: "exercise",
         }[self.content_type]
         if self.content.audience != expected:
             raise ValueError("content_type_audience_mismatch")

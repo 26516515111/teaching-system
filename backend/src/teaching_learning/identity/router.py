@@ -8,6 +8,7 @@ from teaching_learning.config import get_settings
 from teaching_learning.identity.dependencies import CsrfToken, CurrentUser, DbSession
 from teaching_learning.identity.schemas import (
     LoginRequest,
+    MobileLoginResponse,
     RegistrationRequest,
     UserResponse,
 )
@@ -19,6 +20,7 @@ from teaching_learning.identity.service import (
     SessionTokens,
     authenticate_user,
     create_session,
+    issue_access_token,
     register_user,
     revoke_session,
     rotate_session,
@@ -111,6 +113,32 @@ async def login(request: LoginRequest, response: Response, session: DbSession) -
         outcome="success",
         actor_id=user.id,
         request_id=get_request_id(),
+    )
+
+
+@router.post("/mobile/login", response_model=MobileLoginResponse)
+async def mobile_login(
+    request: LoginRequest, session: DbSession
+) -> MobileLoginResponse:
+    try:
+        user = await authenticate_user(session, request)
+    except InvalidCredentialsError as error:
+        emit_audit_event(
+            action="auth.mobile_login",
+            outcome="failure",
+            actor_id=request.login,
+            request_id=get_request_id(),
+        )
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(error)) from error
+    emit_audit_event(
+        action="auth.mobile_login",
+        outcome="success",
+        actor_id=user.id,
+        request_id=get_request_id(),
+    )
+    return MobileLoginResponse(
+        access_token=issue_access_token(user.id),
+        user=UserResponse.model_validate(user),
     )
 
 

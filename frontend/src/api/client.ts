@@ -1,3 +1,10 @@
+import {
+  apiUrl,
+  clearAccessToken,
+  getAccessToken,
+  isAndroidApp,
+} from "../platform/mobile";
+
 export interface ProblemDetails {
   type?: string;
   title?: string;
@@ -68,18 +75,20 @@ export async function apiFetch<T>(
     headers.set("X-CSRF-Token", csrfToken);
   }
 
-  const response = await fetch(`/api${normalizePath(path)}`, {
+  const accessToken = await getAccessToken();
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+
+  const response = await fetch(apiUrl(path), {
     ...init,
-    credentials: "include",
+    credentials: isAndroidApp ? "omit" : "include",
     headers,
   });
-  if (!response.ok) throw await ApiProblem.fromResponse(response);
+  if (!response.ok) {
+    if (response.status === 401) await clearAccessToken();
+    throw await ApiProblem.fromResponse(response);
+  }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
-}
-
-function normalizePath(path: string): string {
-  return path.startsWith("/") ? path : `/${path}`;
 }
 
 function isUnsafeMethod(method = "GET"): boolean {

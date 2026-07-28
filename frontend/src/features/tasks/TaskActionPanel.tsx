@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { ExerciseForm } from "../assessment/ExerciseForm";
 import { ApprovalForm } from "../approval/ApprovalForm";
 import { ManualReviewForm } from "./ManualReviewForm";
+import { WrongBookSelectionForm } from "./WrongBookSelectionForm";
 import {
   currentActionLabel,
   requiresAnswers,
@@ -23,6 +24,7 @@ interface Props {
   onAnswers: Parameters<typeof ExerciseForm>[0]["onSubmit"];
   onApproval: Parameters<typeof ApprovalForm>[0]["onDecide"];
   onManualReview: Parameters<typeof ManualReviewForm>[0]["onSubmit"];
+  onWrongBookSelection: Parameters<typeof WrongBookSelectionForm>[0]["onSubmit"];
   manualReviewRequested?: boolean;
 }
 export function TaskActionPanel({
@@ -31,6 +33,7 @@ export function TaskActionPanel({
   onAnswers,
   onApproval,
   onManualReview,
+  onWrongBookSelection,
   manualReviewRequested = false,
 }: Props) {
   let content: ReactNode;
@@ -48,7 +51,7 @@ export function TaskActionPanel({
     content = task.result?.exercises?.length ? (
       <ExerciseForm exercises={task.result.exercises} onSubmit={onAnswers} />
     ) : (
-      <p role="alert">题目读取接口尚未提供，暂时无法安全作答。请稍后刷新。</p>
+      <p role="status">题目正在准备，请稍后刷新。</p>
     );
   else if (requiresContentApproval(task))
     content = version ? (
@@ -94,13 +97,11 @@ export function TaskActionPanel({
     );
   else if (task.waiting_reason === "wrong_book_selection_required")
     content = (
-      <div role="status">
-        <strong>选择要保存的错题</strong>
-        <p>
-          本次有 {task.action_context?.wrong_question_ids.length ?? 0} 道错题可加入错题本。
-        </p>
-        <p>错题选择提交接口尚未开放，当前不会自动保存任何错题。</p>
-      </div>
+      <WrongBookSelectionForm
+        wrongQuestionIds={task.action_context?.wrong_question_ids ?? []}
+        exercises={task.result?.exercises ?? []}
+        onSubmit={onWrongBookSelection}
+      />
     );
   else if (task.waiting_reason === "teacher_confirmation_required")
     content = (

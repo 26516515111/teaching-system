@@ -11,6 +11,9 @@ TeacherMode = Literal["lesson_plan", "teacher_exercise"]
 
 
 class TeacherParentState(TypedDict, total=False):
+    """教师父图 checkpoint 状态：输入身份/任务，输出备课或出题结果。"""
+
+    # mode 决定下一跳；版本、质量反馈和恢复事件字段会跨 checkpoint 持久化。
     role: Literal["teacher"]
     task_type: str
     mode: TeacherMode

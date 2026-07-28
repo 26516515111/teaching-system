@@ -60,7 +60,7 @@ FORMAT_EXTENSIONS: dict[ArtifactFormat, str] = {
 
 ROLE_FORMATS: dict[UserRole, tuple[ArtifactFormat, ...]] = {
     UserRole.STUDENT: (ArtifactFormat.MARKDOWN, ArtifactFormat.PDF),
-    UserRole.TEACHER: (ArtifactFormat.DOCX, ArtifactFormat.PPTX),
+    UserRole.TEACHER: (ArtifactFormat.DOCX,),
 }
 
 

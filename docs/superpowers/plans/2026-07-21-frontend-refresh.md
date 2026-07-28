@@ -37,7 +37,7 @@
 - Modify: `frontend/src/features/tasks/*.tsx`
 - Modify: `frontend/src/features/approval/*.tsx`
 - Modify: `frontend/src/features/assessment/*.tsx`
-- Modify: `日志.md`
+- Modify: `docs/project/日志.md`
 
 - [x] Apply shared workspace classes and workflow state treatment.
 - [x] Run formatting, linting, typechecking, tests and production build.

@@ -1,4 +1,9 @@
 import { apiFetch } from "./client";
+import {
+  clearAccessToken,
+  isAndroidApp,
+  saveAccessToken,
+} from "../platform/mobile";
 
 export type UserRole = "teacher" | "student";
 
@@ -37,8 +42,22 @@ export function getSession(): Promise<User> {
   return apiFetch<User>("/auth/me");
 }
 
-export function login(request: LoginRequest): Promise<void> {
-  return apiFetch<void>("/auth/login", {
+interface MobileLoginResponse {
+  access_token: string;
+  token_type: "bearer";
+  user: User;
+}
+
+export async function login(request: LoginRequest): Promise<void> {
+  if (isAndroidApp) {
+    const response = await apiFetch<MobileLoginResponse>("/auth/mobile/login", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+    await saveAccessToken(response.access_token);
+    return;
+  }
+  await apiFetch<void>("/auth/login", {
     method: "POST",
     body: JSON.stringify(request),
   });
@@ -51,6 +70,10 @@ export function register(request: RegistrationRequest): Promise<User> {
   });
 }
 
-export function logout(): Promise<void> {
-  return apiFetch<void>("/auth/logout", { method: "POST" });
+export async function logout(): Promise<void> {
+  if (isAndroidApp) {
+    await clearAccessToken();
+    return;
+  }
+  await apiFetch<void>("/auth/logout", { method: "POST" });
 }

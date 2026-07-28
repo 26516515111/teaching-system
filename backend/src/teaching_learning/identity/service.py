@@ -49,6 +49,12 @@ def _access_token(user_id: UUID, now: datetime) -> str:
     )
 
 
+def issue_access_token(user_id: UUID) -> str:
+    """Issue the short-lived access token used by the Android MVP."""
+
+    return _access_token(user_id, datetime.now(UTC))
+
+
 def _new_refresh_token(
     *, user_id: UUID, family_id: UUID, now: datetime
 ) -> tuple[RefreshToken, str]:
