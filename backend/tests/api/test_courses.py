@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from uuid import UUID
 
 import pytest
 import pytest_asyncio
@@ -206,6 +207,321 @@ def test_course_analytics_aggregates_latest_attempts(api: ApiActors) -> None:
     assert payload["students"][0]["last_submitted_at"] is None
     assert payload["students"][1]["weaknesses"] == ["proof"]
     assert payload["students"][1]["last_submitted_at"] == "2026-07-22T08:00:00Z"
+    assert payload["published_exercises"] == []
+
+
+async def _seed_published_exercise_analytics(api: ApiActors) -> str:
+    course = create_course(api.teacher)
+    teacher_id = UUID(api.teacher.get("/api/auth/me").json()["id"])
+    first_student_id = UUID(api.student.get("/api/auth/me").json()["id"])
+    second_student_id = UUID(api.other_student.get("/api/auth/me").json()["id"])
+    for client in (api.student, api.other_student):
+        joined = client.post(
+            "/api/courses/join", json={"invite_code": course.invite_code}
+        )
+        assert joined.status_code == 201
+
+    now = datetime(2026, 8, 6, 8, 0, tzinfo=UTC)
+    async with get_sessionmaker()() as session:
+        published_task = Task(
+            course_id=course.id,
+            owner_id=teacher_id,
+            owner_role=UserRole.TEACHER,
+            status="completed",
+            task_type="teacher_exercise",
+            input_snapshot={"published_at": now.isoformat()},
+        )
+        unpublished_task = Task(
+            course_id=course.id,
+            owner_id=teacher_id,
+            owner_role=UserRole.TEACHER,
+            status="completed",
+            task_type="teacher_exercise",
+            input_snapshot={"published_at": ""},
+        )
+        session.add_all([published_task, unpublished_task])
+        await session.flush()
+        published_exercise = Exercise(
+            task_id=published_task.id,
+            exercise_type=ExerciseType.OBJECTIVE,
+            prompt="Published question",
+            standard_answer="B",
+            knowledge_point="vectors",
+            max_score=Decimal("3"),
+            created_at=now,
+        )
+        unanswered_exercise = Exercise(
+            task_id=published_task.id,
+            exercise_type=ExerciseType.SUBJECTIVE,
+            prompt="No answer question",
+            standard_answer=None,
+            knowledge_point="proof",
+            max_score=Decimal("2"),
+            created_at=now + timedelta(seconds=1),
+        )
+        session.add_all(
+            [
+                published_exercise,
+                unanswered_exercise,
+                Exercise(
+                    task_id=unpublished_task.id,
+                    exercise_type=ExerciseType.OBJECTIVE,
+                    prompt="Unpublished question",
+                    standard_answer="A",
+                    knowledge_point="hidden",
+                    max_score=Decimal("1"),
+                ),
+            ]
+        )
+        await session.flush()
+
+        first_task = Task(
+            course_id=course.id,
+            student_id=first_student_id,
+            owner_id=first_student_id,
+            owner_role=UserRole.STUDENT,
+            status="completed",
+            task_type="teacher_homework",
+            input_snapshot={"homework_id": str(published_task.id)},
+        )
+        second_task = Task(
+            course_id=course.id,
+            student_id=second_student_id,
+            owner_id=second_student_id,
+            owner_role=UserRole.STUDENT,
+            status="completed",
+            task_type="teacher_homework",
+            input_snapshot={"homework_id": str(published_task.id)},
+        )
+        deleted_task = Task(
+            course_id=course.id,
+            student_id=first_student_id,
+            owner_id=first_student_id,
+            owner_role=UserRole.STUDENT,
+            status="completed",
+            task_type="teacher_homework",
+            input_snapshot={"homework_id": str(published_task.id)},
+            deleted_at=now,
+            deleted_by_id=first_student_id,
+        )
+        session.add_all([first_task, second_task, deleted_task])
+        await session.flush()
+        first_unanswered_copy = Exercise(
+            task_id=first_task.id,
+            exercise_type=ExerciseType.SUBJECTIVE,
+            prompt=unanswered_exercise.prompt,
+            standard_answer=None,
+            knowledge_point="proof",
+            max_score=Decimal("2"),
+            created_at=now,
+        )
+        first_published_copy = Exercise(
+            task_id=first_task.id,
+            exercise_type=ExerciseType.OBJECTIVE,
+            prompt=published_exercise.prompt,
+            standard_answer=published_exercise.standard_answer,
+            knowledge_point="vectors",
+            max_score=Decimal("3"),
+            created_at=now + timedelta(seconds=1),
+        )
+        second_unanswered_copy = Exercise(
+            task_id=second_task.id,
+            exercise_type=ExerciseType.SUBJECTIVE,
+            prompt=unanswered_exercise.prompt,
+            standard_answer=None,
+            knowledge_point="proof",
+            max_score=Decimal("2"),
+            created_at=now,
+        )
+        second_published_copy = Exercise(
+            task_id=second_task.id,
+            exercise_type=ExerciseType.OBJECTIVE,
+            prompt=published_exercise.prompt,
+            standard_answer=published_exercise.standard_answer,
+            knowledge_point="vectors",
+            max_score=Decimal("3"),
+            created_at=now + timedelta(seconds=1),
+        )
+        deleted_published_copy = Exercise(
+            task_id=deleted_task.id,
+            exercise_type=ExerciseType.OBJECTIVE,
+            prompt=published_exercise.prompt,
+            standard_answer=published_exercise.standard_answer,
+            knowledge_point="vectors",
+            max_score=Decimal("3"),
+        )
+        session.add_all(
+            [
+                first_unanswered_copy,
+                first_published_copy,
+                second_unanswered_copy,
+                second_published_copy,
+                deleted_published_copy,
+            ]
+        )
+        await session.flush()
+        first_task.input_snapshot = {
+            "homework_id": str(published_task.id),
+            "_source_exercise_ids_by_clone": {
+                str(first_unanswered_copy.id): str(unanswered_exercise.id),
+                str(first_published_copy.id): str(published_exercise.id),
+            },
+        }
+        second_task.input_snapshot = {
+            "homework_id": str(published_task.id),
+            "_source_exercise_ids_by_clone": {
+                str(second_unanswered_copy.id): str(unanswered_exercise.id),
+                str(second_published_copy.id): str(published_exercise.id),
+            },
+        }
+        deleted_task.input_snapshot = {
+            "homework_id": str(published_task.id),
+            "_source_exercise_ids_by_clone": {
+                str(deleted_published_copy.id): str(published_exercise.id),
+            },
+        }
+        old_attempt = AssessmentAttempt(
+            task_id=first_task.id,
+            student_id=first_student_id,
+            round_number=1,
+            submitted_at=now - timedelta(minutes=1),
+            total_score=Decimal("0"),
+            total_possible=Decimal("3"),
+            error_rate=Decimal("1"),
+            idempotency_key="published-old",
+            request_hash="c" * 64,
+        )
+        first_latest_attempt = AssessmentAttempt(
+            task_id=first_task.id,
+            student_id=first_student_id,
+            round_number=2,
+            submitted_at=now,
+            total_score=Decimal("3"),
+            total_possible=Decimal("4"),
+            error_rate=Decimal("0.25"),
+            idempotency_key="published-latest",
+            request_hash="d" * 64,
+        )
+        second_latest_attempt = AssessmentAttempt(
+            task_id=second_task.id,
+            student_id=second_student_id,
+            round_number=1,
+            submitted_at=now,
+            total_score=Decimal("5"),
+            total_possible=Decimal("5"),
+            error_rate=Decimal("0"),
+            idempotency_key="published-second",
+            request_hash="e" * 64,
+        )
+        deleted_attempt = AssessmentAttempt(
+            task_id=deleted_task.id,
+            student_id=first_student_id,
+            round_number=1,
+            submitted_at=now,
+            total_score=Decimal("3"),
+            total_possible=Decimal("3"),
+            error_rate=Decimal("0"),
+            idempotency_key="published-deleted",
+            request_hash="f" * 64,
+        )
+        session.add_all(
+            [old_attempt, first_latest_attempt, second_latest_attempt, deleted_attempt]
+        )
+        await session.flush()
+        session.add_all(
+            [
+                Answer(
+                    attempt_id=old_attempt.id,
+                    exercise_id=first_published_copy.id,
+                    response="A",
+                    score=Decimal("0"),
+                    possible=Decimal("3"),
+                    scoring_method=ScoringMethod.RULE,
+                    reason="old",
+                    criterion_evidence={},
+                ),
+                Answer(
+                    attempt_id=first_latest_attempt.id,
+                    exercise_id=first_published_copy.id,
+                    response="B",
+                    score=Decimal("1"),
+                    possible=Decimal("2"),
+                    scoring_method=ScoringMethod.RULE,
+                    reason="partial",
+                    criterion_evidence={},
+                ),
+                Answer(
+                    attempt_id=second_latest_attempt.id,
+                    exercise_id=second_published_copy.id,
+                    response="B",
+                    score=Decimal("3"),
+                    possible=Decimal("3"),
+                    scoring_method=ScoringMethod.RULE,
+                    reason="correct",
+                    criterion_evidence={},
+                ),
+                Answer(
+                    attempt_id=first_latest_attempt.id,
+                    exercise_id=first_unanswered_copy.id,
+                    response="complete",
+                    score=Decimal("2"),
+                    possible=Decimal("2"),
+                    scoring_method=ScoringMethod.RUBRIC,
+                    reason="correct",
+                    criterion_evidence={},
+                ),
+                Answer(
+                    attempt_id=second_latest_attempt.id,
+                    exercise_id=second_unanswered_copy.id,
+                    response="complete",
+                    score=Decimal("2"),
+                    possible=Decimal("2"),
+                    scoring_method=ScoringMethod.RUBRIC,
+                    reason="correct",
+                    criterion_evidence={},
+                ),
+                Answer(
+                    attempt_id=deleted_attempt.id,
+                    exercise_id=deleted_published_copy.id,
+                    response="B",
+                    score=Decimal("3"),
+                    possible=Decimal("3"),
+                    scoring_method=ScoringMethod.RULE,
+                    reason="correct",
+                    criterion_evidence={},
+                ),
+            ]
+        )
+        await session.commit()
+    return str(course.id)
+
+
+def test_course_analytics_lists_published_exercises_and_latest_answer_rates(
+    api: ApiActors,
+) -> None:
+    course_id = asyncio.run(_seed_published_exercise_analytics(api))
+
+    response = api.teacher.get(f"/api/courses/{course_id}/analytics")
+
+    assert response.status_code == 200
+    assert response.json()["average_score_rate"] == pytest.approx(8 / 9)
+    exercises = {
+        exercise["prompt"]: exercise
+        for exercise in response.json()["published_exercises"]
+    }
+    assert exercises["Published question"].items() >= {
+        "prompt": "Published question",
+        "standard_answer": "B",
+        "correct_rate": 0.5,
+        "response_count": 2,
+    }.items()
+    assert exercises["No answer question"].items() >= {
+        "prompt": "No answer question",
+        "standard_answer": None,
+        "correct_rate": 1.0,
+        "response_count": 2,
+    }.items()
+    assert "Unpublished question" not in exercises
 
 
 def test_course_analytics_rejects_non_owner_and_student(api: ApiActors) -> None:
@@ -225,6 +541,7 @@ def test_course_analytics_returns_empty_aggregates(api: ApiActors) -> None:
         "completion_rate": 0.0,
         "knowledge_points": [],
         "students": [],
+        "published_exercises": [],
     }
 
 

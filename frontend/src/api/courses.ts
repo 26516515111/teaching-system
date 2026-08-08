@@ -22,11 +22,20 @@ export interface CourseStudentAnalytics {
   last_submitted_at: string | null;
 }
 
+export interface CoursePublishedExerciseAnalytics {
+  exercise_id: string;
+  prompt: string;
+  standard_answer: string | null;
+  correct_rate: number;
+  response_count: number;
+}
+
 export interface CourseAnalytics {
   average_score_rate: number;
   completion_rate: number;
   knowledge_points: CourseKnowledgePointAnalytics[];
   students: CourseStudentAnalytics[];
+  published_exercises: CoursePublishedExerciseAnalytics[];
 }
 
 export interface CreatedCourse extends Course {

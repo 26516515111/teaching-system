@@ -119,15 +119,35 @@ async def test_homework_preparation_clones_only_completed_same_course_set(
     )
     db_session.add_all([teacher_task, student_task])
     await db_session.commit()
+    student_task.input_snapshot = {
+        "homework_id": str(teacher_task.id),
+        "public_key": "keep",
+    }
+    await db_session.commit()
     store = SqlExerciseSetStore(db_session)
     await store.persist_generated_set(
         task_id=teacher_task.id,
         course_id=course.id,
         questions=[objective("教师发布的题目")],
     )
+    unpublished = await store.prepare_homework_attempt(
+        task_id=student_task.id,
+        homework_id=teacher_task.id,
+        course_id=course.id,
+    )
+    assert unpublished is None
+
     teacher_task.status = "completed"
     await db_session.commit()
+    completed_only = await store.prepare_homework_attempt(
+        task_id=student_task.id,
+        homework_id=teacher_task.id,
+        course_id=course.id,
+    )
+    assert completed_only is None
 
+    teacher_task.input_snapshot = {"published_at": "2026-08-06T08:00:00+00:00"}
+    await db_session.commit()
     prepared = await store.prepare_homework_attempt(
         task_id=student_task.id,
         homework_id=teacher_task.id,
@@ -137,11 +157,20 @@ async def test_homework_preparation_clones_only_completed_same_course_set(
     assert prepared is not None
     assert prepared.questions[0].prompt == "教师发布的题目"
     assert prepared.questions[0].id is not None
-    assert prepared.questions[0].id != (
-        await db_session.scalar(
-            select(Exercise.id).where(Exercise.task_id == teacher_task.id)
-        )
+    source_exercise_id = await db_session.scalar(
+        select(Exercise.id).where(Exercise.task_id == teacher_task.id)
     )
+    stored_student_task = await db_session.get(Task, student_task.id)
+    assert source_exercise_id is not None
+    assert stored_student_task is not None
+    assert prepared.questions[0].id != source_exercise_id
+    assert stored_student_task.input_snapshot == {
+        "homework_id": str(teacher_task.id),
+        "public_key": "keep",
+        "_source_exercise_ids_by_clone": {
+            str(prepared.questions[0].id): str(source_exercise_id)
+        },
+    }
 
 
 @pytest.mark.asyncio

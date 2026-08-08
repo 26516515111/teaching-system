@@ -111,6 +111,7 @@ function AnalyticsContent({
   data: Awaited<ReturnType<typeof getCourseAnalytics>>;
   students: CourseStudentAnalytics[];
 }) {
+  const publishedExercises = data.published_exercises;
   const supportCount = students.filter(
     (student) =>
       student.last_submitted_at !== null && student.average_score_rate < 0.6,
@@ -166,6 +167,41 @@ function AnalyticsContent({
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      <div className="sec-title">
+        <h2>已发布题目明细</h2>
+        <span>基于每位学生每次作业的最新提交计算</span>
+      </div>
+      {publishedExercises.length === 0 ? (
+        <div className="analytics-panel muted">当前课程暂无已发布题目。</div>
+      ) : (
+        <div className="analytics-published-list">
+          {publishedExercises.map((exercise) => (
+            <article
+              key={exercise.exercise_id}
+              className="analytics-published-item"
+            >
+              <h3>{exercise.prompt}</h3>
+              <p>
+                <span>参考答案</span>
+                {exercise.standard_answer ?? "暂无参考答案"}
+              </p>
+              <dl>
+                <div>
+                  <dt>正确率</dt>
+                  <dd className={scoreClass(exercise.correct_rate)}>
+                    {percent(exercise.correct_rate)}%
+                  </dd>
+                </div>
+                <div>
+                  <dt>作答人数</dt>
+                  <dd>{exercise.response_count}</dd>
+                </div>
+              </dl>
+            </article>
+          ))}
         </div>
       )}
 

@@ -36,6 +36,7 @@ WaitingReason = Literal[
     "teacher_confirmation_required",
     "wrong_book_selection_required",
 ]
+_SOURCE_EXERCISE_IDS_BY_CLONE = "_source_exercise_ids_by_clone"
 
 
 class TaskCreateRequest(BaseModel):
@@ -220,3 +221,16 @@ class TaskResponse(BaseModel):
     action_context: TaskActionContext | None = None
     result: TaskResult | None = None
     attention: TaskAttentionDetail | None = None
+
+    @field_validator("input_snapshot", mode="before")
+    @classmethod
+    def redact_source_exercise_mapping(
+        cls, value: dict[str, object] | None
+    ) -> dict[str, object] | None:
+        if not isinstance(value, dict):
+            return value
+        return {
+            key: item
+            for key, item in value.items()
+            if key != _SOURCE_EXERCISE_IDS_BY_CLONE
+        }

@@ -261,6 +261,7 @@ export function renderApp({
             completion_rate: 0,
             knowledge_points: [],
             students: [],
+            published_exercises: [],
           },
         );
       }

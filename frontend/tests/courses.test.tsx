@@ -410,3 +410,45 @@ describe("course workspace", () => {
     ).toBeUndefined();
   });
 });
+
+describe("teacher analytics", () => {
+  it("shows published exercises with answers and response aggregates", async () => {
+    renderApp({
+      user: teacherUser(),
+      courses: [course],
+      course,
+      analytics: {
+        average_score_rate: 0.7,
+        completion_rate: 0.5,
+        knowledge_points: [],
+        students: [],
+        published_exercises: [
+          {
+            exercise_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            prompt: "Published question",
+            standard_answer: "B",
+            correct_rate: 0.8,
+            response_count: 2,
+          },
+          {
+            exercise_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            prompt: "Open question",
+            standard_answer: null,
+            correct_rate: 0,
+            response_count: 0,
+          },
+        ],
+      },
+      initialEntries: ["/analytics"],
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "已发布题目明细" }),
+    ).toBeVisible();
+    expect(screen.getByText("Published question")).toBeVisible();
+    expect(screen.getByText("Open question")).toBeVisible();
+    expect(screen.getByText("暂无参考答案")).toBeVisible();
+    expect(screen.getByText("80%")).toBeVisible();
+    expect(screen.getAllByText("作答人数")).toHaveLength(2);
+  });
+});

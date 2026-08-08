@@ -76,8 +76,17 @@ class CourseStudentAnalytics(BaseModel):
     last_submitted_at: datetime | None
 
 
+class CoursePublishedExerciseAnalytics(BaseModel):
+    exercise_id: UUID
+    prompt: str
+    standard_answer: str | None
+    correct_rate: float
+    response_count: int
+
+
 class CourseAnalyticsResponse(BaseModel):
     average_score_rate: float
     completion_rate: float
     knowledge_points: list[CourseKnowledgePointAnalytics]
     students: list[CourseStudentAnalytics]
+    published_exercises: list[CoursePublishedExerciseAnalytics]

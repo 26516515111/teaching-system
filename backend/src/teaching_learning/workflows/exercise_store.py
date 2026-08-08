@@ -65,6 +65,9 @@ class SqlExerciseSetStore:
             )
             if source is None:
                 return None
+            snapshot = source.input_snapshot
+            if not isinstance(snapshot, dict) or not snapshot.get("published_at"):
+                return None
             source_questions = list(
                 await session.scalars(
                     select(Exercise)
@@ -83,6 +86,7 @@ class SqlExerciseSetStore:
                 task_id=task_id,
                 course_id=course_id,
                 questions=drafts,
+                source_exercise_ids=[question.id for question in source_questions],
             )
 
     async def _persist(
@@ -92,6 +96,7 @@ class SqlExerciseSetStore:
         task_id: UUID,
         course_id: UUID,
         questions: list[ExerciseDraft],
+        source_exercise_ids: list[UUID] | None = None,
     ) -> PersistedExerciseSet:
         # 输入任务和严格题目草稿；事务内锁任务、创建不可变版本和 Exercise 查询行，
         # 输出持久化 ID；下一跳可以安全发布 answer_required interrupt。
@@ -107,6 +112,10 @@ class SqlExerciseSetStore:
             return existing
         if not questions:
             raise ValueError("exercise_set_empty")
+        if source_exercise_ids is not None and len(source_exercise_ids) != len(
+            questions
+        ):
+            raise ValueError("source_exercise_mapping_mismatch")
 
         persisted_questions = [
             question.model_copy(update={"id": question.id or uuid4()})
@@ -145,6 +154,18 @@ class SqlExerciseSetStore:
                     max_score=question.max_score,
                 )
             )
+        if source_exercise_ids is not None:
+            clone_source_ids: dict[str, str] = {}
+            for clone, source_exercise_id in zip(
+                persisted_questions, source_exercise_ids, strict=True
+            ):
+                if clone.id is None:
+                    raise RuntimeError("persisted_exercise_id_missing")
+                clone_source_ids[str(clone.id)] = str(source_exercise_id)
+            task.input_snapshot = {
+                **dict(task.input_snapshot or {}),
+                "_source_exercise_ids_by_clone": clone_source_ids,
+            }
         task.version_id = version.id
         task.status = (
             "completed" if task.owner_role is UserRole.TEACHER else "waiting_answer"

@@ -37,6 +37,7 @@ const analytics: CourseAnalytics = {
       last_submitted_at: "2026-07-21T08:00:00Z",
     },
   ],
+  published_exercises: [],
 };
 
 describe("teacher analytics", () => {

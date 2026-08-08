@@ -27,6 +27,7 @@ from teaching_learning.courses.schemas import (
     CourseAnalyticsResponse,
     CourseCreateRequest,
     CourseKnowledgePointAnalytics,
+    CoursePublishedExerciseAnalytics,
     CourseStudentAnalytics,
 )
 from teaching_learning.db import utc_now
@@ -41,6 +42,40 @@ class CourseNotFoundError(LookupError):
 class JoinResult:
     membership: CourseMembership
     created: bool
+
+
+_SOURCE_EXERCISE_IDS_BY_CLONE = "_source_exercise_ids_by_clone"
+
+
+def _source_exercise_ids_for_homework(
+    task: Task, source_exercise_ids: set[UUID]
+) -> dict[UUID, UUID]:
+    snapshot = task.input_snapshot
+    if not isinstance(snapshot, dict):
+        return {}
+    raw_mapping = snapshot.get(_SOURCE_EXERCISE_IDS_BY_CLONE)
+    if not isinstance(raw_mapping, dict):
+        return {}
+
+    mapping: dict[UUID, UUID] = {}
+    mapped_source_ids: set[UUID] = set()
+    for raw_clone_id, raw_source_id in raw_mapping.items():
+        if not isinstance(raw_clone_id, str) or not isinstance(raw_source_id, str):
+            return {}
+        try:
+            clone_id = UUID(raw_clone_id)
+            source_id = UUID(raw_source_id)
+        except ValueError:
+            return {}
+        if (
+            clone_id in mapping
+            or source_id not in source_exercise_ids
+            or source_id in mapped_source_ids
+        ):
+            return {}
+        mapping[clone_id] = source_id
+        mapped_source_ids.add(source_id)
+    return mapping
 
 
 def invite_digest(plain: str) -> str:
@@ -183,20 +218,13 @@ async def get_course_analytics(
     session: AsyncSession, course: Course
 ) -> CourseAnalyticsResponse:
     member_rows = await list_course_members(session, course)
-    if not member_rows:
-        return CourseAnalyticsResponse(
-            average_score_rate=0.0,
-            completion_rate=0.0,
-            knowledge_points=[],
-            students=[],
-        )
-
     members = {member.id: member for member, _membership in member_rows}
     task_rows = list(
         await session.scalars(
             select(Task).where(
                 Task.course_id == course.id,
                 Task.student_id.in_(members),
+                Task.deleted_at.is_(None),
             )
         )
     )
@@ -340,9 +368,117 @@ async def get_course_analytics(
             str(item.student_id),
         )
     )
+
+    published_tasks = [
+        task
+        for task in list(
+            await session.scalars(
+                select(Task).where(
+                    Task.course_id == course.id,
+                    Task.owner_role == UserRole.TEACHER,
+                    Task.task_type == "teacher_exercise",
+                    Task.deleted_at.is_(None),
+                )
+            )
+        )
+        if isinstance(task.input_snapshot, dict)
+        and isinstance(task.input_snapshot.get("published_at"), str)
+        and task.input_snapshot["published_at"].strip()
+    ]
+    published_exercises: list[CoursePublishedExerciseAnalytics] = []
+    if published_tasks:
+        published_task_ids = {task.id for task in published_tasks}
+        published_exercise_rows = list(
+            await session.scalars(
+                select(Exercise)
+                .where(Exercise.task_id.in_(published_task_ids))
+                .order_by(Exercise.task_id, Exercise.created_at, Exercise.id)
+            )
+        )
+        source_exercise_ids_by_task: dict[UUID, set[UUID]] = {
+            task_id: set() for task_id in published_task_ids
+        }
+        for exercise in published_exercise_rows:
+            source_exercise_ids_by_task[exercise.task_id].add(exercise.id)
+
+        student_homework_tasks = [
+            task
+            for task in task_rows
+            if task.task_type == "teacher_homework"
+            and isinstance(task.input_snapshot, dict)
+            and isinstance(task.input_snapshot.get("homework_id"), str)
+        ]
+        source_by_student_task: dict[UUID, UUID] = {}
+        for task in student_homework_tasks:
+            try:
+                source_id = UUID(task.input_snapshot["homework_id"])
+            except ValueError:
+                continue
+            if source_id in published_task_ids:
+                source_by_student_task[task.id] = source_id
+
+        source_exercise_by_student_exercise: dict[UUID, UUID] = {}
+        for student_task_id, source_task_id in source_by_student_task.items():
+            source_exercise_by_student_exercise.update(
+                _source_exercise_ids_for_homework(
+                    tasks[student_task_id],
+                    source_exercise_ids_by_task[source_task_id],
+                )
+            )
+
+        homework_attempts = [
+            attempt
+            for task_id, attempt in latest_by_task.items()
+            if task_id in source_by_student_task
+        ]
+        homework_answers = (
+            list(
+                await session.scalars(
+                    select(Answer).where(
+                        Answer.attempt_id.in_(
+                            [attempt.id for attempt in homework_attempts]
+                        )
+                    )
+                )
+            )
+            if homework_attempts
+            else []
+        )
+        exercise_totals: dict[UUID, tuple[int, int]] = {}
+        for answer in homework_answers:
+            source_exercise_id = source_exercise_by_student_exercise.get(
+                answer.exercise_id
+            )
+            if source_exercise_id is None:
+                continue
+            correct_count, response_count = exercise_totals.get(
+                source_exercise_id, (0, 0)
+            )
+            exercise_totals[source_exercise_id] = (
+                correct_count + int(answer.score == answer.possible),
+                response_count + 1,
+            )
+
+        for exercise in published_exercise_rows:
+            correct_count, response_count = exercise_totals.get(
+                exercise.id, (0, 0)
+            )
+            published_exercises.append(
+                CoursePublishedExerciseAnalytics(
+                    exercise_id=exercise.id,
+                    prompt=exercise.prompt,
+                    standard_answer=exercise.standard_answer,
+                    correct_rate=(
+                        correct_count / response_count if response_count else 0.0
+                    ),
+                    response_count=response_count,
+                )
+            )
+
     return CourseAnalyticsResponse(
         average_score_rate=average_score_rate,
         completion_rate=completion_rate,
         knowledge_points=knowledge_points,
         students=students,
+        published_exercises=published_exercises,
     )

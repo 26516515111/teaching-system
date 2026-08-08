@@ -2080,6 +2080,46 @@ dialog form > button[type="submit"] {
   color: var(--text-secondary);
   white-space: nowrap;
 }
+.analytics-published-list {
+  display: grid;
+  gap: var(--space-3);
+}
+.analytics-published-item {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.analytics-published-item h3,
+.analytics-published-item p {
+  margin: 0;
+}
+.analytics-published-item h3 {
+  font-size: var(--text-base);
+}
+.analytics-published-item p {
+  color: var(--text-secondary);
+}
+.analytics-published-item p span {
+  margin-right: var(--space-2);
+  color: var(--text-muted);
+}
+.analytics-published-item dl {
+  display: flex;
+  gap: var(--space-6);
+  margin: 0;
+}
+.analytics-published-item dt {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.analytics-published-item dd {
+  margin: var(--space-1) 0 0;
+  font-family: var(--font-mono);
+  font-weight: 750;
+}
 
 /* ---------- 响应式 ---------- */
 

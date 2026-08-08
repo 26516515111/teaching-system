@@ -117,6 +117,34 @@ async def test_detail_without_workflow_outputs_has_a_stable_empty_result(
     }
 
 
+async def test_task_read_models_redact_private_clone_source_mapping(
+    student_clients: tuple[TestClient, TestClient],
+) -> None:
+    owner, _ = student_clients
+    owner_id = UUID(owner.get("/api/auth/me").json()["id"])
+    clone_exercise_id = uuid4()
+    source_exercise_id = uuid4()
+    async with get_sessionmaker()() as session:
+        task = await create_student_task(session, student_id=owner_id)
+        stored = await session.get(Task, task.id)
+        assert stored is not None
+        stored.input_snapshot = {
+            "homework_id": "public-homework-id",
+            "_source_exercise_ids_by_clone": {
+                str(clone_exercise_id): str(source_exercise_id)
+            },
+        }
+        await session.commit()
+
+    detail = owner.get(f"/api/tasks/{task.id}")
+    listed = owner.get("/api/tasks")
+
+    assert detail.status_code == 200, detail.text
+    assert listed.status_code == 200, listed.text
+    for response in (detail.json(), listed.json()[0]):
+        assert response["input_snapshot"] == {"homework_id": "public-homework-id"}
+
+
 async def test_waiting_task_exposes_only_its_current_action_capability(
     student_clients: tuple[TestClient, TestClient],
 ) -> None:

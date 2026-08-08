@@ -73,8 +73,20 @@ class Task(UUIDTimestampMixin, Base):
             "('teacher_prep', 'lesson_plan', 'teacher_exercise'))",
             name="ck_tasks_role_task_type",
         ),
+        CheckConstraint(
+            "(deleted_at IS NULL) = (deleted_by_id IS NULL)",
+            name="ck_tasks_soft_delete_metadata",
+        ),
         Index("ix_tasks_student_status", "student_id", "status"),
         Index("ix_tasks_owner_status", "owner_id", "owner_role", "status"),
+        Index(
+            "ix_tasks_owner_active_created",
+            "owner_id",
+            "owner_role",
+            "deleted_at",
+            "created_at",
+        ),
+        Index("ix_tasks_deleted_course", "course_id", "deleted_at"),
     )
 
     student_id: Mapped[UUID | None] = mapped_column(
@@ -106,6 +118,12 @@ class Task(UUIDTimestampMixin, Base):
     )
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    deleted_by_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
     student: Mapped[User | None] = relationship(foreign_keys=[student_id])
     owner: Mapped[User] = relationship(foreign_keys=[owner_id])
     current_version: Mapped[ContentVersion | None] = relationship(
