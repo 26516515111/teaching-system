@@ -27,14 +27,30 @@ export async function expectArtifactDownload(
 
 /** Approve content and wait for the accepted API response, not transient UI text. */
 export async function approveTask(page: Page) {
+  const taskUrl = new URL(page.url());
+  const taskId = taskUrl.pathname.match(/^\/tasks\/([^/]+)$/)?.[1];
+  if (!taskId) {
+    throw new Error(`Expected a task detail URL, received ${page.url()}`);
+  }
+
+  await page.getByRole("link", { name: "前往审批" }).click();
+  await page.waitForURL("**/approvals");
+
+  const queueItem = page.locator(".approval-queue-item", {
+    hasText: `任务 ${taskId.slice(0, 8)}`,
+  });
+  await expect(queueItem).toBeVisible();
+
   const responsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
       response.url().includes("/approval") &&
       response.status() === 202,
   );
-  await page.getByRole("button", { name: "批准" }).click();
+  await queueItem.getByRole("button", { name: "批准" }).click();
   await responsePromise;
+
+  await page.goto(taskUrl.pathname);
 }
 
 export const TEACHER = { login: "mvp_teacher", password: "TeacherMvp!2026" };

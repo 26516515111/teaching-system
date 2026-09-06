@@ -3,15 +3,20 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Cookie, HTTPException, Response, status
+from sqlalchemy import select
 
 from teaching_learning.config import get_settings
 from teaching_learning.identity.dependencies import CsrfToken, CurrentUser, DbSession
 from teaching_learning.identity.schemas import (
+    EmailVerificationRequest,
+    EmailVerificationResponse,
     LoginRequest,
     MobileLoginResponse,
     RegistrationRequest,
     UserResponse,
 )
+from teaching_learning.identity.email_verification import send_verification_code
+from teaching_learning.identity.models import User
 from teaching_learning.identity.security import new_random_token
 from teaching_learning.identity.service import (
     IdentityConflictError,
@@ -91,7 +96,28 @@ async def register(request: RegistrationRequest, session: DbSession) -> UserResp
         user = await register_user(session, request)
     except IdentityConflictError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    except InvalidCredentialsError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
     return UserResponse.model_validate(user)
+
+
+@router.post("/send-verification-code", response_model=EmailVerificationResponse)
+async def send_email_verification(
+    request: EmailVerificationRequest, session: DbSession
+) -> EmailVerificationResponse:
+    if await session.scalar(select(User.id).where(User.email == request.email)) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "email is already registered")
+    try:
+        ttl = await send_verification_code(request.email)
+    except ValueError as error:
+        detail = str(error)
+        if detail.startswith("verification_code_rate_limited:"):
+            retry = int(detail.rsplit(":", 1)[-1])
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, detail, headers={"Retry-After": str(retry)}) from error
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "email_delivery_failed") from error
+    except Exception as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "email_delivery_failed") from error
+    return EmailVerificationResponse(retry_after_seconds=max(ttl - get_settings().email_verification_ttl_seconds + get_settings().email_verification_resend_seconds, 1))
 
 
 @router.post("/login", status_code=status.HTTP_204_NO_CONTENT)

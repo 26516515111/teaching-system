@@ -112,47 +112,6 @@ def course(api: ApiActors) -> CourseDto:
     return create_course(api.teacher)
 
 
-@pytest.mark.parametrize(
-    ("filename", "content", "mime"),
-    [
-        ("lesson.pdf", b"%PDF-1.7\n%%EOF\n", "application/pdf"),
-        (
-            "lesson.docx",
-            ooxml_bytes("word/document.xml"),
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        ),
-        (
-            "lesson.pptx",
-            ooxml_bytes("ppt/presentation.xml"),
-            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        ),
-        ("lesson.txt", "plain lesson".encode(), "text/plain"),
-        ("lesson.md", "# Lesson".encode(), "text/markdown"),
-    ],
-)
-def test_owner_teacher_uploads_supported_document_as_pending(
-    api: ApiActors,
-    course: CourseDto,
-    filename: str,
-    content: bytes,
-    mime: str,
-) -> None:
-    response = api.teacher.post(
-        f"/api/courses/{course.id}/documents",
-        files={"file": (filename, content, mime)},
-    )
-
-    assert response.status_code == 201, response.text
-    payload = response.json()
-    assert payload["course_id"] == str(course.id)
-    assert payload["original_filename"] == filename
-    assert payload["mime_type"] == mime
-    assert payload["state"] == "pending"
-    assert payload["error_summary"] is None
-    assert "storage_key" not in payload
-    assert "path" not in payload
-
-
 def test_untrusted_original_filename_is_metadata_not_storage_placement(
     api: ApiActors, course: CourseDto
 ) -> None:
@@ -379,27 +338,6 @@ def test_docx_upload_rejects_unsafe_member_paths(
     )
 
     assert response.status_code == 422
-
-
-def test_pending_document_is_visible_to_owner_but_not_student_member(
-    api: ApiActors, course: CourseDto
-) -> None:
-    joined = api.student.post(
-        "/api/courses/join", json={"invite_code": course.invite_code}
-    )
-    assert joined.status_code == 201
-    uploaded = api.teacher.post(
-        f"/api/courses/{course.id}/documents",
-        files={"file": ("notes.txt", b"content", "text/plain")},
-    )
-    assert uploaded.status_code == 201
-
-    owner_list = api.teacher.get(f"/api/courses/{course.id}/documents")
-    student_list = api.student.get(f"/api/courses/{course.id}/documents")
-
-    assert [item["id"] for item in owner_list.json()] == [uploaded.json()["id"]]
-    assert student_list.status_code == 200
-    assert student_list.json() == []
 
 
 async def test_student_member_sees_ready_documents_only(

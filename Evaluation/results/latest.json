@@ -1,0 +1,72 @@
+{
+  "summary": {
+    "total_cases": 5,
+    "passed_cases": 5,
+    "pass_rate": 1.0,
+    "mean_latency_ms": 0.08832666014010708,
+    "p95_latency_ms": 0.295300007564947,
+    "thresholds_met": true
+  },
+  "thresholds": {
+    "minimum_pass_rate": 1.0,
+    "maximum_p95_ms": 100.0
+  },
+  "cases": [
+    {
+      "suite": "student_review",
+      "case_id": "review-grounded",
+      "passed": true,
+      "latency_ms": 0.017333329500009615,
+      "metrics": {
+        "schema_valid": 1.0,
+        "deterministic": 1.0,
+        "grounding": 1.0
+      },
+      "issues": []
+    },
+    {
+      "suite": "lesson_plan",
+      "case_id": "lesson-valid-5e",
+      "passed": true,
+      "latency_ms": 0.07919999188743532,
+      "metrics": {
+        "contract_valid": 1.0,
+        "reported_issues": 0.0
+      },
+      "issues": []
+    },
+    {
+      "suite": "lesson_plan",
+      "case_id": "lesson-missing-evaluate",
+      "passed": true,
+      "latency_ms": 0.03369999467395246,
+      "metrics": {
+        "contract_valid": 1.0,
+        "reported_issues": 1.0
+      },
+      "issues": []
+    },
+    {
+      "suite": "question",
+      "case_id": "question-valid-medium",
+      "passed": true,
+      "latency_ms": 0.295300007564947,
+      "metrics": {
+        "contract_valid": 1.0,
+        "reported_issues": 0.0
+      },
+      "issues": []
+    },
+    {
+      "suite": "question",
+      "case_id": "question-invalid-evidence",
+      "passed": true,
+      "latency_ms": 0.016099977074190974,
+      "metrics": {
+        "contract_valid": 1.0,
+        "reported_issues": 1.0
+      },
+      "issues": []
+    }
+  ]
+}

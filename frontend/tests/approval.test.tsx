@@ -59,7 +59,15 @@ describe("approval", () => {
                 },
               ],
             },
-            slides: [],
+            slides: [
+              {
+                title: "牛顿第二定律",
+                lesson_section: "导入",
+                bullets: ["F=ma"],
+                speaker_notes: "说明公式含义",
+                citations: ["c1"],
+              },
+            ],
             citations: [{ id: "c1", source: "教材", locator: "第 2 页" }],
           },
         }}
@@ -67,8 +75,33 @@ describe("approval", () => {
     );
     expect(screen.getByRole("heading", { name: "力学课" })).toBeVisible();
     expect(screen.getByText("教材 · 第 2 页")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "引用与来源" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "幻灯片" })).toBeVisible();
     expect(
       screen.getByTestId("version-preview").querySelector("article"),
-    ).toBeNull();
+    ).toBeVisible();
+  });
+
+  it("shows the same source section with an empty state for student content", () => {
+    render(
+      <VersionPreview
+        version={{
+          id: "v2",
+          task_id: "t2",
+          version_number: 1,
+          content_type: "student_review",
+          parent_version_id: null,
+          created_at: "2026-07-18T08:00:00Z",
+          content: {
+            audience: "student",
+            title: "复习提纲",
+            sections: [{ heading: "要点", body: "复习力与运动" }],
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "引用与来源" })).toBeVisible();
+    expect(screen.getByText("未提供引用来源。")).toBeVisible();
   });
 });

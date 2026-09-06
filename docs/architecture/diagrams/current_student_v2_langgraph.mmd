@@ -1,0 +1,70 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	validate_student_context(validate_student_context)
+	final_output(final_output)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> validate_student_context;
+	review_material\3a__end__ --> final_output;
+	self_exercise\3a__end__ --> final_output;
+	teacher_homework\3a__end__ --> final_output;
+	validate_student_context -.-> review_material\3a__start__;
+	validate_student_context -.-> self_exercise\3aexercise_agent;
+	validate_student_context -.-> teacher_homework\3aload_published_homework;
+	final_output --> __end__;
+	subgraph review_material
+	review_material\3a__start__(<p>__start__</p>)
+	review_material\3areview_agent(review_agent)
+	review_material\3avalidate_review_content(validate_review_content)
+	review_material\3apersist_review_version(persist_review_version)
+	review_material\3aawait_review_approval(await_review_approval)
+	review_material\3apersist_review_material(persist_review_material)
+	review_material\3acancel_review_material(cancel_review_material)
+	review_material\3a__end__(<p>__end__</p>)
+	review_material\3a__start__ --> review_material\3areview_agent;
+	review_material\3aawait_review_approval -. &nbsp;cancel&nbsp; .-> review_material\3acancel_review_material;
+	review_material\3aawait_review_approval -. &nbsp;complete&nbsp; .-> review_material\3apersist_review_material;
+	review_material\3aawait_review_approval -. &nbsp;revise&nbsp; .-> review_material\3areview_agent;
+	review_material\3apersist_review_version --> review_material\3aawait_review_approval;
+	review_material\3areview_agent --> review_material\3avalidate_review_content;
+	review_material\3avalidate_review_content --> review_material\3apersist_review_version;
+	review_material\3acancel_review_material --> review_material\3a__end__;
+	review_material\3apersist_review_material --> review_material\3a__end__;
+	review_material\3aawait_review_approval -. &nbsp;wait&nbsp; .-> review_material\3aawait_review_approval;
+	end
+	subgraph teacher_homework
+	teacher_homework\3aload_published_homework(load_published_homework)
+	teacher_homework\3await_for_homework_attempt(wait_for_homework_attempt)
+	teacher_homework\3ahomework_unavailable(homework_unavailable)
+	teacher_homework\3acomplete_homework(complete_homework)
+	teacher_homework\3a__end__(<p>__end__</p>)
+	teacher_homework\3aload_published_homework -. &nbsp;unavailable&nbsp; .-> teacher_homework\3ahomework_unavailable;
+	teacher_homework\3aload_published_homework -. &nbsp;wait&nbsp; .-> teacher_homework\3await_for_homework_attempt;
+	teacher_homework\3await_for_homework_attempt -. &nbsp;decision&nbsp; .-> teacher_homework\3aawait_wrong_book_selection\3asave_selected_wrong_questions;
+	teacher_homework\3await_for_homework_attempt -. &nbsp;complete&nbsp; .-> teacher_homework\3acomplete_homework;
+	teacher_homework\3aawait_wrong_book_selection\3asave_selected_wrong_questions --> teacher_homework\3a__end__;
+	teacher_homework\3acomplete_homework --> teacher_homework\3a__end__;
+	teacher_homework\3ahomework_unavailable --> teacher_homework\3a__end__;
+	end
+	subgraph self_exercise
+	self_exercise\3aexercise_agent(exercise_agent)
+	self_exercise\3avalidate_exercise_format(validate_exercise_format)
+	self_exercise\3afinalize_questions_and_persist(finalize_questions_and_persist)
+	self_exercise\3await_for_attempt(wait_for_attempt)
+	self_exercise\3acomplete_self_exercise(complete_self_exercise)
+	self_exercise\3a__end__(<p>__end__</p>)
+	self_exercise\3aexercise_agent --> self_exercise\3avalidate_exercise_format;
+	self_exercise\3afinalize_questions_and_persist --> self_exercise\3await_for_attempt;
+	self_exercise\3avalidate_exercise_format --> self_exercise\3afinalize_questions_and_persist;
+	self_exercise\3await_for_attempt -. &nbsp;decision&nbsp; .-> self_exercise\3aawait_wrong_book_selection\3asave_selected_wrong_questions;
+	self_exercise\3await_for_attempt -. &nbsp;complete&nbsp; .-> self_exercise\3acomplete_self_exercise;
+	self_exercise\3aawait_wrong_book_selection\3asave_selected_wrong_questions --> self_exercise\3a__end__;
+	self_exercise\3acomplete_self_exercise --> self_exercise\3a__end__;
+	end
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc

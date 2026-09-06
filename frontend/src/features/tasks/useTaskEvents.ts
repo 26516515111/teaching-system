@@ -49,9 +49,11 @@ export function useTaskEvents(taskId: string, enabled = true) {
           return;
         const waitingReason = (payload as { waiting_reason?: unknown })
           .waiting_reason;
-        const actionContext = (payload as {
-          action_context?: { wrong_question_ids?: unknown };
-        }).action_context;
+        const actionContext = (
+          payload as {
+            action_context?: { wrong_question_ids?: unknown };
+          }
+        ).action_context;
         client.setQueryData<Task>(["tasks", taskId], (old) =>
           old
             ? {
@@ -68,7 +70,8 @@ export function useTaskEvents(taskId: string, enabled = true) {
                     (item) => typeof item === "string",
                   )
                     ? {
-                        wrong_question_ids: actionContext.wrong_question_ids as string[],
+                        wrong_question_ids:
+                          actionContext.wrong_question_ids as string[],
                       }
                     : old.action_context,
                 error:
@@ -78,16 +81,11 @@ export function useTaskEvents(taskId: string, enabled = true) {
               }
             : old,
         );
-        if (status === "waiting_approval")
-          void client.invalidateQueries({
-            queryKey: ["tasks", taskId, "approval"],
-          });
         // waiting_answer/completed/failed/needs_attention change the read
         // model (exercises, artifacts, score, version) that the optimistic
         // status patch does not carry, so refetch the full task detail.
         if (
           status === "waiting_answer" ||
-          status === "waiting_approval" ||
           status === "completed" ||
           status === "failed" ||
           status === "needs_attention"

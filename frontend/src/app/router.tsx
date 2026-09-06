@@ -17,6 +17,7 @@ import { ApprovalsPage } from "../features/approval/ApprovalsPage";
 import { StudentAnalytics } from "../features/analytics/StudentAnalytics";
 import { TeacherAnalytics } from "../features/analytics/TeacherAnalytics";
 import { TaskConsolePage } from "../features/tasks/TaskConsolePage";
+import { ProfileMemoryPage } from "../features/memory/ProfileMemoryPage";
 import {
   DocumentsPage,
   HistoryPage,
@@ -61,6 +62,7 @@ export function createAppRouter({
         { path: "tasks/:taskId", element: <TaskConsolePage /> },
         { path: "documents", element: <DocumentsPage /> },
         { path: "history", element: <HistoryPage /> },
+        { path: "memory/profile", element: <ProfileMemoryPage /> },
       ],
     },
     { path: "*", element: <Navigate to="/" replace /> },

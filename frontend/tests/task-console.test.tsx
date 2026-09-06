@@ -81,7 +81,9 @@ describe("workflow console", () => {
       task: initial,
       initialEntries: [`/tasks/${initial.id}`],
     });
-    await screen.findByText("正在生成");
+    expect(await screen.findByLabelText("当前步骤")).toHaveTextContent(
+      "正在生成",
+    );
     const source = FakeEventSource.instances[0];
     expect(source.url).toBe(`/api/tasks/${initial.id}/events`);
     act(() => source.emit("status", { status: "waiting_answer" }));
@@ -104,7 +106,7 @@ describe("workflow console", () => {
     expect(source.closed).toBe(true);
   });
 
-  it("shows approval actions and sends the real approval contract", async () => {
+  it("keeps approval controls out of the task console", async () => {
     vi.stubGlobal("EventSource", FakeEventSource);
     const current = task("waiting_approval", {
       owner_role: "teacher",
@@ -112,31 +114,26 @@ describe("workflow console", () => {
       task_type: "teacher_prep",
       version_id: approval.version.id,
     });
-    const user = userEvent.setup();
-    const { fetchMock, queryClient } = renderApp({
+    const { fetchMock } = renderApp({
       user: teacherUser(),
       task: current,
       approval,
       initialEntries: [`/tasks/${current.id}`],
     });
-    await user.click(await screen.findByRole("button", { name: "批准" }));
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        `/api/tasks/${current.id}/approval`,
-        expect.objectContaining({
-          method: "POST",
-          body: JSON.stringify({
-            version_id: approval.version.id,
-            decision: "approved",
-          }),
-        }),
+    expect(
+      await screen.findByRole("link", { name: "前往审批" }),
+    ).toHaveAttribute("href", "/approvals");
+    expect(
+      screen.queryByRole("button", { name: "批准" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "要求修改" }),
+    ).not.toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(
+        ([url]) => url === `/api/tasks/${current.id}/approval`,
       ),
-    );
-    await waitFor(() =>
-      expect(
-        (queryClient.getQueryData(["tasks", current.id]) as Task).status,
-      ).toBe("queued"),
-    );
+    ).toBe(false);
   });
 
   it("renders wrong-book selection without loading the approval interface", async () => {
@@ -323,6 +320,7 @@ describe("workflow console", () => {
     expect(screen.getByText("部分课程章节没有对应幻灯片")).toBeVisible();
     expect(screen.getByText("牛顿第二定律教学设计")).toBeVisible();
     expect(screen.getByText("最近一次 LLM 草稿")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "幻灯片" })).toBeNull();
   });
 
   it("creates only the task type allowed for the signed-in role", async () => {
@@ -355,11 +353,18 @@ describe("workflow console", () => {
             task_type: "lesson_plan",
             input: {
               topic: "牛顿定律",
+              material_ids: [],
               source_sections: [
                 { heading: "牛顿定律", body: "力等于质量乘加速度" },
               ],
               search_enabled: false,
               search_query: "",
+              plan_prompt: "牛顿定律",
+              knowledge_scope: {
+                mode: "all_documents",
+                selected_document_ids: [],
+              },
+              generation_options: { length: "standard", style: "lecture" },
             },
           }),
         }),
@@ -378,6 +383,103 @@ describe("workflow console", () => {
     expect(
       screen.queryByRole("button", { name: "创建备课任务" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("uses selected course documents and AI suggestions for a lesson plan", async () => {
+    const user = userEvent.setup();
+    const course = {
+      id: task().course_id!,
+      teacher_id: teacherUser().id,
+      name: "物理",
+      subject: "物理",
+      grade: "高一",
+    };
+    const readyDocument = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      course_id: course.id,
+      uploader_id: teacherUser().id,
+      original_filename: "牛顿定律讲义.pdf",
+      mime_type: "application/pdf",
+      content_hash: "a".repeat(64),
+      state: "ready" as const,
+      error_summary: null,
+      created_at: "2026-07-28T08:00:00Z",
+      updated_at: "2026-07-28T08:01:00Z",
+    };
+    const { fetchMock } = renderApp({
+      user: teacherUser(),
+      courses: [course],
+      course,
+      documents: [readyDocument],
+      lessonSuggestion: {
+        topic: "牛顿第二定律的生活应用",
+        reference_content: "结合讲义中的受力案例设计探究活动。",
+      },
+      initialEntries: [`/courses/${course.id}`],
+    });
+
+    await user.click(
+      await screen.findByRole("button", { name: "创建备课任务" }),
+    );
+    const materials = await screen.findByLabelText("教案资料");
+    expect(materials).toContainHTML("牛顿定律讲义.pdf");
+    expect(materials).toContainHTML(readyDocument.id);
+    await user.selectOptions(materials, readyDocument.id);
+    await user.selectOptions(
+      screen.getByLabelText("知识范围"),
+      "selected_documents",
+    );
+    await user.click(screen.getByRole("button", { name: "生成 AI 提示" }));
+
+    expect(await screen.findByLabelText("任务主题")).toHaveValue(
+      "牛顿第二定律的生活应用",
+    );
+    expect(screen.getByLabelText("参考内容")).toHaveValue(
+      "结合讲义中的受力案例设计探究活动。",
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/tasks/lesson-plan-suggestion",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          course_id: course.id,
+          material_ids: [readyDocument.id],
+          topic: "",
+          reference_content: "",
+        }),
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/tasks",
+        expect.objectContaining({
+          body: JSON.stringify({
+            course_id: course.id,
+            task_type: "lesson_plan",
+            input: {
+              topic: "牛顿第二定律的生活应用",
+              material_ids: [readyDocument.id],
+              source_sections: [
+                {
+                  heading: "牛顿第二定律的生活应用",
+                  body: "结合讲义中的受力案例设计探究活动。",
+                },
+              ],
+              search_enabled: false,
+              search_query: "",
+              plan_prompt: "牛顿第二定律的生活应用",
+              knowledge_scope: {
+                mode: "selected_documents",
+                selected_document_ids: [readyDocument.id],
+              },
+              generation_options: { length: "standard", style: "lecture" },
+            },
+          }),
+        }),
+      ),
+    );
   });
 
   it("shows only the inputs required by each teacher exercise source", async () => {
@@ -399,11 +501,14 @@ describe("workflow console", () => {
     await user.click(
       await screen.findByRole("button", { name: "创建备课任务" }),
     );
-    await user.selectOptions(screen.getByLabelText("任务功能"), "teacher_exercise");
+    await user.selectOptions(
+      screen.getByLabelText("任务功能"),
+      "teacher_exercise",
+    );
 
     expect(screen.getByLabelText("标准答案")).toBeRequired();
     expect(screen.queryByLabelText("题目图片")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/资料 ID/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("出题资料")).not.toBeInTheDocument();
 
     await user.selectOptions(screen.getByLabelText("题目来源"), "image");
     expect(screen.getByLabelText("题目图片")).toBeRequired();
@@ -415,6 +520,36 @@ describe("workflow console", () => {
     );
     expect(screen.queryByLabelText("题目图片")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("标准答案")).not.toBeInTheDocument();
-    expect(screen.getByLabelText(/资料 ID/)).toBeVisible();
+    expect(screen.getByLabelText("出题资料")).toBeVisible();
+  });
+
+  it("shows generated questions for a completed teacher exercise", async () => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const current = task("completed", {
+      owner_role: "teacher",
+      owner_id: teacherUser().id,
+      task_type: "teacher_exercise",
+      result: {
+        exercises: [
+          {
+            id: "exercise-1",
+            exercise_type: "objective",
+            prompt: "以下哪项符合牛顿第二定律？",
+            options: ["F=ma", "E=mc²"],
+            knowledge_point: "牛顿第二定律",
+            max_score: "5",
+          },
+        ],
+      },
+    });
+
+    renderApp({
+      user: teacherUser(),
+      task: current,
+      initialEntries: [`/tasks/${current.id}`],
+    });
+
+    expect(await screen.findByText("以下哪项符合牛顿第二定律？")).toBeVisible();
+    expect(screen.queryByText("尚未生成版本。")).not.toBeInTheDocument();
   });
 });

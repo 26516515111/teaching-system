@@ -59,6 +59,13 @@ class Task(UUIDTimestampMixin, Base):
             ondelete="RESTRICT",
             use_alter=True,
         ),
+        ForeignKeyConstraint(
+            ["id", "active_branch_id"],
+            ["task_branches.task_id", "task_branches.id"],
+            name="fk_tasks_active_branch",
+            ondelete="RESTRICT",
+            use_alter=True,
+        ),
         CheckConstraint(
             "(owner_role = 'student' AND student_id = owner_id) OR "
             "(owner_role = 'teacher' AND student_id IS NULL)",
@@ -108,6 +115,7 @@ class Task(UUIDTimestampMixin, Base):
         nullable=False,
     )
     version_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
+    active_branch_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     task_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
     thread_id: Mapped[str | None] = mapped_column(
@@ -117,13 +125,13 @@ class Task(UUIDTimestampMixin, Base):
         JSONB, nullable=True
     )
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
-
     deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     deleted_by_id: Mapped[UUID | None] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
     )
+
     student: Mapped[User | None] = relationship(foreign_keys=[student_id])
     owner: Mapped[User] = relationship(foreign_keys=[owner_id])
     current_version: Mapped[ContentVersion | None] = relationship(

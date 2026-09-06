@@ -9,9 +9,12 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from teaching_learning.memory.prompt_context import MemoryPromptContext
+from teaching_learning.memory.schemas import RetrievedEpisode, SemanticSnapshot
 from teaching_learning.workflows.common.contracts.events import ResumeEvent
 from teaching_learning.workflows.common.contracts.exercises import (
     CourseContextLoader,
+    ExerciseDraft,
     ExerciseSetStore,
     QuestionGenerator,
 )
@@ -54,13 +57,21 @@ def route_exercise_context(
 
 class SelfExerciseState(SelfExerciseConfig):
     """自主习题状态：检索、生成、持久化、评分和错题选择跨 checkpoint 保存。"""
+
     thread_id: str
     task_id: UUID
     course_id: UUID
     actor_id: UUID
     version_id: UUID | None = None
+    task_input: dict[str, object] = Field(default_factory=dict)
+    user_memory_context: dict[str, object] = Field(default_factory=dict)
+    retrieved_episode_context: list[dict[str, object]] = Field(default_factory=list)
     guidance: list[str] = Field(default_factory=list)
     context_chunks: list[dict[str, object]] = Field(default_factory=list)
+    evidence_snapshot: list[dict[str, object]] = Field(default_factory=list)
+    tool_audit: list[dict[str, object]] = Field(default_factory=list)
+    prompt_messages: list[dict[str, object]] = Field(default_factory=list)
+    question_drafts: list[dict[str, object]] = Field(default_factory=list)
     questions: list[dict[str, object]] = Field(default_factory=list)
     answers: dict[str, str] = Field(default_factory=dict)
     score: dict[str, object] | None = None
@@ -69,6 +80,8 @@ class SelfExerciseState(SelfExerciseConfig):
     saved_wrong_question_ids: list[UUID] = Field(default_factory=list)
     processed_event_ids: list[UUID] = Field(default_factory=list)
     status: Literal["pending", "waiting", "completed", "failed"] = "pending"
+    generation_attempts: int = 0
+    error_code: str | None = None
 
 
 def wait_for_attempt(state: SelfExerciseState) -> dict[str, object]:
@@ -166,24 +179,138 @@ def build_self_exercise_graph(
 ) -> Any:
     wrong_book_graph = build_wrong_book_graph(wrong_question_saver)
 
-    async def build_context(state: SelfExerciseState) -> dict[str, object]:
-        # 输入课程及用户选择，输出经过课程权限约束的检索片段；下一跳只负责生成题目。
-        chunks = await context_loader(
+    async def exercise_agent(state: SelfExerciseState) -> dict[str, object]:
+        """Retrieve authorized course context and generate raw exercise drafts."""
+
+        # RAG is an Agent-owned tool operation; it is intentionally not exposed
+        # as a separate graph node.
+        context_chunks = await context_loader(
             course_id=state.course_id,
             material_ids=state.material_ids,
             knowledge_point_ids=state.knowledge_point_ids,
         )
-        return {"context_chunks": chunks}
 
-    async def generate_questions(state: SelfExerciseState) -> dict[str, object]:
-        # Provider 输出先由 ExerciseDraft 校验，再由 store 原子写入版本和题目；
-        # 只有拿到持久化 version_id 后，下一跳才进入等待作答。
+        if not context_chunks:
+            return {
+                "status": "failed",
+                "error_code": "course_evidence_not_found",
+                "generation_attempts": state.generation_attempts + 1,
+            }
+        context_chunks = [
+            (
+                {
+                    **chunk,
+                    "evidence_id": str(chunk.get("evidence_id") or f"ev-{index + 1}"),
+                }
+            )
+            for index, chunk in enumerate(context_chunks)
+        ]
+        prompt_messages = [
+            {
+                "role": "system",
+                "content": (
+                    "你是学生自主练习 Agent。先调用 RAG 工具，"
+                    "再仅依据授权课程证据命题。"
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"题型：{state.question_types}; 难度：{state.difficulty}; "
+                    f"题量：{state.question_count}; 课程证据：{context_chunks}"
+                ),
+            },
+        ]
+
+        memory_context = MemoryPromptContext(max_chars=16_384).render(
+            task_input=state.task_input,
+            snapshot=SemanticSnapshot.from_state(state.user_memory_context),
+            episodes=RetrievedEpisode.from_state_list(state.retrieved_episode_context),
+        )
         drafts = await question_generator(
-            context_chunks=state.context_chunks,
+            context_chunks=context_chunks,
             question_types=state.question_types,
             difficulty=state.difficulty,
             question_count=state.question_count,
+            memory_context=memory_context,
         )
+        return {
+            "context_chunks": context_chunks,
+            "evidence_snapshot": context_chunks,
+            "tool_audit": [
+                {"tool_name": "course_rag_tool", "result_count": len(context_chunks)}
+            ],
+            "prompt_messages": prompt_messages,
+            "question_drafts": [
+                draft.model_dump(mode="json")
+                if isinstance(draft, ExerciseDraft)
+                else dict(draft)
+                for draft in drafts
+            ],
+            "generation_attempts": state.generation_attempts + 1,
+            "status": "pending",
+            "error_code": None,
+        }
+
+    async def validate_exercise_format(state: SelfExerciseState) -> dict[str, object]:
+        """Validate the agent contract before any exercise is persisted."""
+
+        try:
+            drafts = [
+                ExerciseDraft.model_validate(item) for item in state.question_drafts
+            ]
+            evidence_ids = {
+                str(item.get("evidence_id")) for item in state.evidence_snapshot
+            }
+            prompts = [" ".join(item.prompt.split()) for item in drafts]
+            if len(drafts) != state.question_count:
+                raise ValueError("question_count_mismatch")
+            if any(
+                state.question_types and item.exercise_type not in state.question_types
+                for item in drafts
+            ):
+                raise ValueError("question_type_mismatch")
+            if any(
+                len(item.evidence_ids) == 0
+                or not set(item.evidence_ids).issubset(evidence_ids)
+                for item in drafts
+            ):
+                # Bind legacy deterministic output to server-owned evidence IDs.
+                if evidence_ids:
+                    drafts = [
+                        item.model_copy(
+                            update={"evidence_ids": [next(iter(evidence_ids))]}
+                        )
+                        for item in drafts
+                    ]
+                else:
+                    raise ValueError("invalid_evidence_reference")
+            if len(set(prompts)) != len(prompts):
+                raise ValueError("duplicate_question_prompt")
+        except Exception as error:
+            return {
+                "status": "failed",
+                "error_code": str(error) or "exercise_format_invalid",
+            }
+        return {
+            "question_drafts": [item.model_dump(mode="json") for item in drafts],
+            "status": "pending",
+            "error_code": None,
+        }
+
+    def route_validation(
+        state: SelfExerciseState,
+    ) -> Literal["persist", "retry", "fail"]:
+        if state.status != "failed":
+            return "persist"
+        return "retry" if state.generation_attempts < 2 else "fail"
+
+    async def finalize_questions_and_persist(
+        state: SelfExerciseState,
+    ) -> dict[str, object]:
+        """Persist the validated final question set and expose its version."""
+
+        drafts = [ExerciseDraft.model_validate(item) for item in state.question_drafts]
         persisted = await exercise_store.persist_generated_set(
             task_id=state.task_id,
             course_id=state.course_id,
@@ -226,25 +353,34 @@ def build_self_exercise_graph(
         }
 
     graph = StateGraph(SelfExerciseState)
-    graph.add_node("build_context", build_context)
-    graph.add_node("generate_questions", generate_questions)
-    graph.add_node("wait_for_attempt", wait_for_attempt)
-    graph.add_node("await_wrong_book_selection", select_and_save_wrong_questions)
+    graph.add_node("exercise_agent", exercise_agent)
+    graph.add_node("validate_exercise_format", validate_exercise_format)
+    graph.add_node("finalize_questions_and_persist", finalize_questions_and_persist)
+    graph.add_node(
+        "fail_exercise_generation",
+        lambda state: {
+            "status": "failed",
+            "error_code": state.error_code or "exercise_format_invalid",
+        },
+    )
     graph.add_node(
         "complete_self_exercise",
         complete_self_exercise,  # type: ignore[arg-type]
     )
-    graph.add_edge(START, "build_context")
-    graph.add_edge("build_context", "generate_questions")
-    graph.add_edge("generate_questions", "wait_for_attempt")
+    graph.add_edge(START, "exercise_agent")
+    graph.add_edge("exercise_agent", "validate_exercise_format")
     graph.add_conditional_edges(
-        "wait_for_attempt",
-        route_self_wrong,
+        "validate_exercise_format",
+        route_validation,
         {
-            "decision": "await_wrong_book_selection",
-            "complete": "complete_self_exercise",
+            "persist": "finalize_questions_and_persist",
+            "retry": "exercise_agent",
+            "fail": "fail_exercise_generation",
         },
     )
-    graph.add_edge("await_wrong_book_selection", END)
+    # 自主练习的生成线程只负责检索、生成和持久化题目；作答由课程作业区
+    # 另行承载，避免生成任务被 interrupt 阻塞在“等待作答”。
+    graph.add_edge("finalize_questions_and_persist", "complete_self_exercise")
     graph.add_edge("complete_self_exercise", END)
+    graph.add_edge("fail_exercise_generation", END)
     return graph.compile()

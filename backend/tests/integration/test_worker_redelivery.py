@@ -26,6 +26,7 @@ from teaching_learning.tasks.models import (
     ManualReviewResumeOutbox,
     TaskDelivery,
     TaskDispatchOutbox,
+    TaskProgressEvent,
 )
 from teaching_learning.tasks.service import create_task
 from teaching_learning.workflows import jobs
@@ -213,6 +214,51 @@ async def test_duplicate_delivery_returns_existing_result_without_rerunning() ->
         )
 
 
+async def test_deleted_task_delivery_is_acknowledged_without_side_effects() -> None:
+    task_id = await _persist_teacher_task()
+    async with get_sessionmaker()() as session:
+        task = await session.get(Task, task_id)
+        assert task is not None
+        task.status = "completed"
+        task.deleted_at = utc_now()
+        task.deleted_by_id = task.owner_id
+        await session.commit()
+        progress_count = await session.scalar(
+            select(func.count(TaskProgressEvent.id)).where(
+                TaskProgressEvent.task_id == task_id
+            )
+        )
+
+    runner = CountingRunner()
+    first = await run_delivery(task_id, uuid4(), runner=runner)
+    second = await run_delivery(task_id, uuid4(), runner=runner)
+
+    assert first == second == {"status": "deleted"}
+    assert runner.invocations == 0
+    assert runner.resumes == 0
+    async with get_sessionmaker()() as session:
+        task = await session.get(Task, task_id)
+        assert task is not None
+        assert task.status == "completed"
+        assert task.deleted_at is not None
+        assert (
+            await session.scalar(
+                select(func.count(TaskDelivery.delivery_id)).where(
+                    TaskDelivery.task_id == task_id
+                )
+            )
+            == 0
+        )
+        assert (
+            await session.scalar(
+                select(func.count(TaskProgressEvent.id)).where(
+                    TaskProgressEvent.task_id == task_id
+                )
+            )
+            == progress_count
+        )
+
+
 async def test_duplicate_resume_event_is_consumed_once_and_feedback_survives() -> None:
     task_id = await _persist_teacher_task()
     runner = CountingRunner()
@@ -244,6 +290,7 @@ async def test_duplicate_manual_review_event_reinvokes_once_with_feedback() -> N
                     "status": "needs_attention",
                     "quality_issues": ["lesson_section_without_slide"],
                     "attention_summary": "草稿质量检查未通过。",
+                    "draft_content": {"title": "failed draft"},
                 },
                 completed_at=utc_now(),
             )
@@ -279,9 +326,8 @@ async def test_duplicate_manual_review_event_reinvokes_once_with_feedback() -> N
     assert runner.task_inputs[0]["quality_attempts"] == 0
     assert runner.task_inputs[0]["quality_issues"] == []
     assert runner.task_inputs[0]["attention_summary"] is None
-    assert runner.task_inputs[0]["quality_feedback"] == [
-        "lesson_section_without_slide"
-    ]
+    assert runner.task_inputs[0]["quality_feedback"] == ["lesson_section_without_slide"]
+    assert runner.task_inputs[0]["draft_content"] == {"title": "failed draft"}
 
 
 async def test_manual_review_dispatcher_publishes_persisted_feedback() -> None:

@@ -9,6 +9,7 @@ import { TaskProgress } from "../tasks/TaskProgress";
 import {
   isActionable,
   taskStatusLabel,
+  taskTopic,
   taskTypeLabel,
   terminalStatuses,
 } from "../tasks/taskMeta";
@@ -71,7 +72,7 @@ export function TeacherWorkspace() {
                 <div className="q-card-meta">
                   <strong>
                     {taskTypeLabel(task.task_type)} ·{" "}
-                    {String(task.input_snapshot?.topic ?? "未命名主题")}
+                    {taskTopic(task)}
                   </strong>
                   <span>任务 {task.id.slice(0, 8)}</span>
                 </div>

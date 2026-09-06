@@ -108,3 +108,16 @@ class AttemptResponse(BaseModel):
     total_score: Decimal
     total_possible: Decimal
     error_rate: Decimal
+    answer_reviews: list["AnswerReview"] = Field(default_factory=list)
+
+
+class AnswerReview(BaseModel):
+    """Post-submission per-question result; never returned before an attempt."""
+
+    exercise_id: UUID
+    answer: str
+    score: Decimal
+    possible: Decimal
+    correct: bool
+    reference_answer: str | None
+    reason: str

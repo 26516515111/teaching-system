@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 os.environ.setdefault("APP_SECRET_KEY", "test-secret-not-for-production")
 os.environ.setdefault(
     "DATABASE_URL",
-    "postgresql+psycopg://teaching_learning:teaching_learning@localhost:15432/"
+    "postgresql+psycopg://teaching_learning:teaching_learning@127.0.0.1:15432/"
     "teaching_learning_test",
 )
 os.environ.setdefault("REDIS_URL", "redis://localhost:6393/0")

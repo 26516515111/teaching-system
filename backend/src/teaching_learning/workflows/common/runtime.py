@@ -7,6 +7,8 @@ from typing import Any, Literal, cast
 
 WorkflowRole = Literal["student", "teacher"]
 GraphFactory = Callable[[Any], Any]
+
+
 class CompiledWorkflowRuntime:
     """Select one precompiled graph without exposing factory details to runners."""
 

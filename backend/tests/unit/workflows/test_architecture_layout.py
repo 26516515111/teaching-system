@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from teaching_learning.workflows import jobs
 from teaching_learning.workflows.common.jobs import (
     publish_outbox_batch,
     run_workflow_delivery,
@@ -223,3 +224,20 @@ def test_runtime_is_the_only_architecture_and_role_selection_seam() -> None:
 def test_runtime_rejects_partial_role_factory_configuration() -> None:
     with pytest.raises(ValueError, match="role_graph_factories_incomplete"):
         WorkflowRuntime(teacher_factory=lambda _checkpointer: object())
+
+
+def test_legacy_and_v2_teacher_runtime_share_real_llm_generator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = object()
+    generator = object()
+    settings = type("SettingsStub", (), {"fake_providers": False})()
+    monkeypatch.setattr(jobs, "chat_provider", lambda _settings: provider)
+    monkeypatch.setattr(
+        jobs, "make_teacher_content_generator", lambda value: generator
+    )
+
+    selected, llm_invoked = jobs._teacher_generation_runtime(settings)
+
+    assert selected is generator
+    assert llm_invoked is True

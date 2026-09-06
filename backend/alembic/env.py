@@ -3,6 +3,7 @@
 import asyncio
 import os
 from logging.config import fileConfig
+from pathlib import Path
 
 from alembic import context
 from sqlalchemy import pool
@@ -15,7 +16,9 @@ import teaching_learning.assessments.models  # noqa: F401
 import teaching_learning.courses.models  # noqa: F401
 import teaching_learning.identity.models  # noqa: F401
 import teaching_learning.knowledge.models  # noqa: F401
+import teaching_learning.memory.models  # noqa: F401
 import teaching_learning.tasks.models  # noqa: F401
+from teaching_learning.config import Settings
 from teaching_learning.db import Base
 
 config = context.config
@@ -27,9 +30,15 @@ target_metadata = Base.metadata
 
 
 def database_url() -> str:
-    """Use DATABASE_URL when supplied, retaining a local Alembic fallback."""
+    """Prefer an explicit URL, then host-local settings, then Alembic's fallback."""
 
-    return os.environ.get("DATABASE_URL", config.get_main_option("sqlalchemy.url"))
+    explicit_url = os.environ.get("DATABASE_URL")
+    if explicit_url:
+        return explicit_url
+    local_env = Path(".env.local")
+    if local_env.is_file():
+        return str(Settings(_env_file=local_env).database_url)
+    return config.get_main_option("sqlalchemy.url")
 
 
 def run_migrations_offline() -> None:

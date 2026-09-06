@@ -15,14 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from teaching_learning.assessments.models import (
     Answer,
     AssessmentAttempt,
-    AttemptResumeOutbox,
     Exercise,
     ExerciseType,
     ScoringMethod,
     Task,
     Weakness,
 )
-from teaching_learning.assessments.schemas import AttemptSubmitRequest, RubricScore
+from teaching_learning.assessments.schemas import AnswerReview, AttemptSubmitRequest, RubricScore
 from teaching_learning.assessments.scoring import (
     AnswerScore,
     aggregate_weaknesses,
@@ -67,6 +66,7 @@ class SubjectiveScorer(Protocol):
 class AttemptResult:
     attempt: AssessmentAttempt
     created: bool
+    answer_reviews: list[AnswerReview]
 
 
 def _request_hash(request: AttemptSubmitRequest) -> str:
@@ -197,8 +197,8 @@ async def submit_attempt(
 ) -> AttemptResult:
     """Validate, score, and persist one complete attempt in one transaction."""
 
-    # 评分结果、每题答案、薄弱点和 AttemptResumeOutbox 一起提交，
-    # 确保工作流恢复时读取到的是完整的一次答题结果。
+    # 评分结果、每题答案、薄弱点和任务完成状态在同一事务提交，
+    # 作答不再依赖生成工作流或 checkpoint 恢复。
     if student.role is not UserRole.STUDENT:
         raise TaskNotFoundError("task_not_found")
     payload_hash = _request_hash(request)
@@ -220,8 +220,13 @@ async def submit_attempt(
             await session.rollback()
             raise IdempotencyConflictError("idempotency_key_payload_mismatch")
         await session.commit()
-        return AttemptResult(existing, False)
-    if task.status != "waiting_answer":
+        reviews = await _load_answer_reviews(session, existing.id)
+        return AttemptResult(existing, False, reviews)
+    completed_assessment = task.status == "completed" and task.task_type in {
+        "self_exercise",
+        "teacher_homework",
+    }
+    if task.status != "waiting_answer" and not completed_assessment:
         await session.rollback()
         raise TaskStateError("task_not_waiting_answer")
 
@@ -295,17 +300,8 @@ async def submit_attempt(
                 remediation=weakness.remediation,
             )
         )
-    if task.version_id is None:
-        await session.rollback()
-        raise TaskStateError("task_version_missing")
-    session.add(
-        AttemptResumeOutbox(
-            attempt_id=attempt.id,
-            task_id=task.id,
-            version_id=task.version_id,
-            status="pending",
-        )
-    )
+    task.status = "completed"
+    task.error = None
     try:
         await session.commit()
     except IntegrityError:
@@ -318,6 +314,42 @@ async def submit_attempt(
         )
         if concurrent is None or concurrent.request_hash != payload_hash:
             raise
-        return AttemptResult(concurrent, False)
+        reviews = await _load_answer_reviews(session, concurrent.id)
+        return AttemptResult(concurrent, False, reviews)
     await session.refresh(attempt)
-    return AttemptResult(attempt, True)
+    reviews = [
+        AnswerReview(
+            exercise_id=exercise.id,
+            answer=submitted,
+            score=earned,
+            possible=Decimal(str(exercise.max_score)),
+            correct=earned == Decimal(str(exercise.max_score)),
+            reference_answer=exercise.standard_answer,
+            reason=reason,
+        )
+        for exercise, submitted, earned, _method, reason, _evidence in scored
+    ]
+    return AttemptResult(attempt, True, reviews)
+
+
+async def _load_answer_reviews(
+    session: AsyncSession, attempt_id: UUID
+) -> list[AnswerReview]:
+    rows = await session.execute(
+        select(Answer, Exercise)
+        .join(Exercise, Exercise.id == Answer.exercise_id)
+        .where(Answer.attempt_id == attempt_id)
+        .order_by(Exercise.created_at, Exercise.id)
+    )
+    return [
+        AnswerReview(
+            exercise_id=exercise.id,
+            answer=answer.response,
+            score=answer.score,
+            possible=answer.possible,
+            correct=answer.score == answer.possible,
+            reference_answer=exercise.standard_answer,
+            reason=answer.reason,
+        )
+        for answer, exercise in rows
+    ]

@@ -28,9 +28,14 @@ _task_failures_total: Counter
 _task_duration_seconds: Histogram
 _workflow_node_duration_seconds: Histogram
 _model_calls_total: Counter
+_llm_retries_total: Counter
+_llm_circuit_events_total: Counter
+_tool_circuit_events_total: Counter
 _approval_wait_seconds: Histogram
 _artifact_export_seconds: Histogram
 _outbox_pending: Gauge
+_memory_operations: Counter
+_memory_outbox_pending: Gauge
 
 
 def _build_metrics(registry: CollectorRegistry) -> None:
@@ -39,7 +44,9 @@ def _build_metrics(registry: CollectorRegistry) -> None:
     global _http_requests_total, _http_request_duration_seconds
     global _task_dispatches_total, _task_delivery_retries_total, _task_failures_total
     global _task_duration_seconds, _workflow_node_duration_seconds, _model_calls_total
+    global _llm_retries_total, _llm_circuit_events_total, _tool_circuit_events_total
     global _approval_wait_seconds, _artifact_export_seconds, _outbox_pending
+    global _memory_operations, _memory_outbox_pending
 
     _http_requests_total = Counter(
         "teaching_learning_http_requests_total",
@@ -102,6 +109,36 @@ def _build_metrics(registry: CollectorRegistry) -> None:
     _outbox_pending = Gauge(
         "teaching_learning_outbox_pending",
         "Pending task dispatch outbox rows.",
+        registry=registry,
+    )
+    _llm_retries_total = Counter(
+        "teaching_learning_llm_retries_total",
+        "Retry attempts performed inside one logical LLM call.",
+        ("provider", "model", "status"),
+        registry=registry,
+    )
+    _llm_circuit_events_total = Counter(
+        "teaching_learning_llm_circuit_events_total",
+        "Model circuit transitions and final failures.",
+        ("provider", "model", "status"),
+        registry=registry,
+    )
+    _tool_circuit_events_total = Counter(
+        "teaching_learning_tool_circuit_events_total",
+        "Tool circuit transitions and probes.",
+        ("tool", "status"),
+        registry=registry,
+    )
+    _memory_operations = Counter(
+        "memory_store_operation_total",
+        "Memory store operations.",
+        ("operation", "result"),
+        registry=registry,
+    )
+    _memory_outbox_pending = Gauge(
+        "memory_outbox_pending_total",
+        "Pending memory outbox rows.",
+        ("kind",),
         registry=registry,
     )
 
@@ -179,6 +216,20 @@ def record_model_call(*, provider: str, operation: str, status: str) -> None:
     ).inc()
 
 
+def record_llm_retry(*, provider: str, model: str, status: str) -> None:
+    _llm_retries_total.labels(provider=provider, model=model, status=status).inc()
+
+
+def record_llm_circuit_event(*, provider: str, model: str, status: str) -> None:
+    _llm_circuit_events_total.labels(
+        provider=provider, model=model, status=status
+    ).inc()
+
+
+def record_tool_circuit_event(*, tool: str, status: str) -> None:
+    _tool_circuit_events_total.labels(tool=tool, status=status).inc()
+
+
 def observe_approval_wait(seconds: float) -> None:
     _approval_wait_seconds.observe(max(seconds, 0.0))
 
@@ -191,6 +242,14 @@ def observe_artifact_export(*, artifact_format: str, seconds: float) -> None:
 
 def set_outbox_pending(count: int) -> None:
     _outbox_pending.set(max(count, 0))
+
+
+def record_memory_operation(*, operation: str, result: str) -> None:
+    _memory_operations.labels(operation=operation, result=result).inc()
+
+
+def set_memory_outbox_pending(*, kind: str, count: int) -> None:
+    _memory_outbox_pending.labels(kind=kind).set(max(count, 0))
 
 
 def render_metrics() -> bytes:

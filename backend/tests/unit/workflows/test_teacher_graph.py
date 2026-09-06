@@ -283,7 +283,15 @@ async def test_approved_unified_version_awaits_async_boundaries() -> None:
 
 
 @pytest.mark.asyncio
-async def test_two_quality_failures_stop_without_persisting_invalid_version() -> None:
+async def test_two_quality_failures_stop_without_persisting_invalid_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    emitted_events: list[str] = []
+
+    monkeypatch.setattr(
+        "teaching_learning.workflows.legacy.teacher_nodes.emit_workflow_event",
+        lambda event, **_kwargs: emitted_events.append(event),
+    )
     persistence = FakeTeacherMaterialPersistence()
     graph = build_teacher_preparation_graph(
         persistence,
@@ -305,6 +313,8 @@ async def test_two_quality_failures_stop_without_persisting_invalid_version() ->
     assert "objectives_not_covered" in result["quality_issues"]
     assert result["attention_summary"].startswith("草稿质量检查未通过")
     assert persistence.versions == []
+    assert "teacher.quality.checked" in emitted_events
+    assert "teacher.needs_attention" in emitted_events
 
 
 @pytest.mark.asyncio

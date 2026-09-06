@@ -24,9 +24,13 @@ celery_app.conf.update(
             "task": "teaching_learning.dispatch_outboxes",
             "schedule": 1.0,
         },
-        "process-pending-documents": {
-            "task": "teaching_learning.process_pending_documents",
-            "schedule": 2.0,
+        "reconcile-agent-memory": {
+            "task": "teaching_learning.reconcile_agent_memory",
+            "schedule": 300.0,
+        },
+        "cleanup-agent-memory": {
+            "task": "teaching_learning.cleanup_agent_memory",
+            "schedule": 3600.0,
         },
     },
 )
@@ -111,6 +115,7 @@ def dispatch_outboxes() -> int:
 
     # 定时派发器扫描事务 outbox，将数据库中已经提交的事件可靠地投递到 Celery。
     from teaching_learning.db import utc_now
+    from teaching_learning.memory.outbox import dispatch_memory_work
     from teaching_learning.tasks.events import ResumeEnvelope
     from teaching_learning.workflows.jobs import (
         dispatch_attempt_resume_pending,
@@ -161,7 +166,20 @@ def dispatch_outboxes() -> int:
             publish_manual_review
         )
         wrong_book = await dispatch_wrong_book_selection_pending(publish_resume)
-        return fresh + recovered + resumes + attempts + manual_reviews + wrong_book
+        memory = await dispatch_memory_work(
+            lambda outbox_id: celery_app.send_task(
+                "teaching_learning.process_memory_work", args=[str(outbox_id)]
+            )
+        )
+        return (
+            fresh
+            + recovered
+            + resumes
+            + attempts
+            + manual_reviews
+            + wrong_book
+            + memory
+        )
 
     return asyncio.run(execute())
 
@@ -179,3 +197,28 @@ def process_pending_documents_message() -> int:
             embedding_provider=embedding_provider(settings),
         )
     )
+
+
+@celery_app.task(
+    name="teaching_learning.process_memory_work",
+    acks_late=True,
+    reject_on_worker_lost=True,
+)  # type: ignore[untyped-decorator]
+def process_memory_work_message(outbox_id: str) -> None:
+    from teaching_learning.memory.jobs import process_memory_work
+
+    asyncio.run(process_memory_work(UUID(outbox_id)))
+
+
+@celery_app.task(name="teaching_learning.reconcile_agent_memory")  # type: ignore[untyped-decorator]
+def reconcile_agent_memory_message() -> int:
+    from teaching_learning.memory.jobs import reconcile_agent_memory
+
+    return asyncio.run(reconcile_agent_memory())
+
+
+@celery_app.task(name="teaching_learning.cleanup_agent_memory")  # type: ignore[untyped-decorator]
+def cleanup_agent_memory_message() -> int:
+    from teaching_learning.memory.jobs import cleanup_agent_memory
+
+    return asyncio.run(cleanup_agent_memory())

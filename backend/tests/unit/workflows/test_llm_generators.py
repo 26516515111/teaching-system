@@ -96,6 +96,47 @@ async def test_generator_injects_manual_review_feedback_into_prompt() -> None:
     )
 
 
+async def test_teacher_revision_prompt_includes_failed_draft() -> None:
+    provider = FakeChatProvider([__import__("json").dumps(teacher_payload())])
+    failed_draft = teacher_payload()
+    failed_draft["slides"][0]["bullets"] = ["x" * 81]  # type: ignore[index]
+
+    await generate_teacher_content_with_llm(
+        {
+            "topic": "牛顿定律",
+            "draft_content": failed_draft,
+            "quality_feedback": ["slide_bullet_too_long"],
+            "manual_review_feedback": "拆分过长要点，保留公式。",
+        },
+        provider,
+    )
+
+    prompt = provider.calls[0][1]["content"]
+    assert '"previous_draft"' in prompt
+    assert "slide_bullet_too_long" in prompt
+    assert "拆分过长要点，保留公式。" in prompt
+    assert "修订上一版草稿" in prompt
+
+
+async def test_short_lesson_revision_prompt_identifies_sections_and_minimum() -> None:
+    provider = FakeChatProvider([__import__("json").dumps(teacher_payload())])
+    failed_draft = teacher_payload()
+    failed_draft["lesson"]["sections"][0]["body"] = "太短"  # type: ignore[index]
+
+    await generate_teacher_content_with_llm(
+        {
+            "topic": "牛顿定律",
+            "draft_content": failed_draft,
+            "quality_feedback": ["lesson_section_body_insufficient"],
+        },
+        provider,
+    )
+
+    prompt = provider.calls[0][1]["content"]
+    assert '"short_lesson_sections":[{"section_index":0,"body_chars":2}]' in prompt
+    assert "lesson.sections[].body 去除空白后至少 80 个字符" in prompt
+
+
 async def test_teacher_prompt_requires_orderly_chinese_json() -> None:
     provider = FakeChatProvider([__import__("json").dumps(teacher_payload())])
 

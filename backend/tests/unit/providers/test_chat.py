@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 from pydantic import SecretStr
@@ -102,6 +104,73 @@ async def test_chat_http_errors_are_stable(status, error_type, message) -> None:
     with pytest.raises(error_type, match=message) as raised:
         await adapter.ainvoke([{"role": "user", "content": "hello"}])
     assert type(raised.value) is error_type
+    await adapter.aclose()
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_chat_flattens_content_parts() -> None:
+    adapter = provider(
+        lambda request: httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": [
+                                {"type": "text", "text": "{\"title\":"},
+                                {"type": "text", "text": "\"复习\"}"},
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+    )
+    assert await adapter.ainvoke([{"role": "user", "content": "hello"}]) == (
+        '{"title":"复习"}'
+    )
+    await adapter.aclose()
+
+
+@pytest.mark.asyncio
+async def test_chat_normalizes_langchain_roles_for_openai_compatible_api() -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        assert [message["role"] for message in payload["messages"]] == [
+            "system",
+            "user",
+            "assistant",
+        ]
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "ok"}}]}
+        )
+
+    adapter = provider(handler)
+    assert (
+        await adapter.ainvoke(
+            [
+                {"role": "system", "content": "rules"},
+                {"role": "human", "content": "question"},
+                {"role": "ai", "content": "answer"},
+            ]
+        )
+        == "ok"
+    )
+    await adapter.aclose()
+
+
+@pytest.mark.asyncio
+async def test_chat_http_400_preserves_safe_provider_detail() -> None:
+    adapter = provider(
+        lambda request: httpx.Response(
+            400,
+            json={"error": {"message": "context length exceeded", "code": "too_long"}},
+        )
+    )
+    with pytest.raises(
+        ChatResponseError, match="chat_provider_error:400:context length exceeded"
+    ):
+        await adapter.ainvoke([{"role": "user", "content": "hello"}])
     await adapter.aclose()
 
 

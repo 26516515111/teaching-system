@@ -10,6 +10,7 @@ import {
   collectWeaknesses,
   isActionable,
   scorePercent,
+  taskTopic,
   taskTypeLabel,
 } from "../tasks/taskMeta";
 
@@ -49,7 +50,7 @@ export function StudentHome() {
             <small>继续学习</small>
             <h2>
               {taskTypeLabel(nextTask.task_type)} ·{" "}
-              {String(nextTask.input_snapshot?.topic ?? "未命名主题")}
+              {taskTopic(nextTask)}
             </h2>
             <p>任务 {nextTask.id.slice(0, 8)} · 等待你作答</p>
           </div>
@@ -105,7 +106,7 @@ export function StudentHome() {
                     {task.result!.score!.total_possible}
                   </span>
                   <span className="score-topic">
-                    {String(task.input_snapshot?.topic ?? "复习任务")}
+                    {taskTopic(task, "复习任务")}
                   </span>
                   <span
                     className="progress-track progress-track-sm score-track"

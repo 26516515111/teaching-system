@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>吴雨轩 - 后端开发工程师 - 个人简历</title>
+<style>
+  :root{
+    --blue:#15539b;
+    --blue-mid:#2f71c8;
+    --blue-bg:#eef4fc;
+    --blue-bd:#cfe0f7;
+    --text:#1c2024;
+    --text-sub:#43484f;
+    --muted:#6b7280;
+    --amber:#b45309;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{
+    font-family:"Microsoft YaHei","PingFang SC","Helvetica Neue",Arial,sans-serif;
+    color:var(--text);background:#eef1f5;line-height:1.44;
+    -webkit-font-smoothing:antialiased;
+  }
+  .page{
+    width:210mm;height:297mm;overflow:hidden;
+    margin:0 auto;background:#fff;
+    padding:9mm 12mm 7mm 12mm;font-size:9.6pt;
+  }
+
+  /* 头部 */
+  header{
+    border-bottom:2.2pt solid var(--blue);
+    padding-bottom:3.5pt;margin-bottom:5.5pt;
+    display:flex;align-items:flex-end;justify-content:space-between;
+  }
+  .name-block h1{font-size:18pt;letter-spacing:2.5pt;font-weight:700;line-height:1.1;}
+  .name-block .target{margin-top:1pt;font-size:10pt;color:var(--blue);font-weight:700;}
+  .name-block .meta{margin-top:1pt;font-size:8.5pt;color:var(--muted);}
+  .contact{text-align:right;font-size:9pt;color:var(--text-sub);line-height:1.5;}
+  .contact b{color:var(--text);font-weight:600;}
+
+  /* 板块 */
+  section{margin-bottom:6pt;}
+  .sec-title{display:flex;align-items:center;margin-bottom:3pt;}
+  .sec-title .bar{width:3pt;height:10pt;background:var(--blue);margin-right:4.5pt;border-radius:1pt;}
+  .sec-title h2{font-size:10.5pt;color:var(--blue);font-weight:700;letter-spacing:1.2pt;line-height:1;}
+  .sec-title .line{flex:1;height:.8pt;background:var(--blue-bd);margin-left:6pt;}
+
+  /* 条目 */
+  .item{margin-bottom:4.5pt;}
+  .item:last-child{margin-bottom:0;}
+  .item-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:.8pt;}
+  .item-title{font-size:10.2pt;font-weight:700;}
+  .role{
+    font-weight:400;font-size:8.4pt;color:var(--blue);
+    background:var(--blue-bg);padding:.5pt 3.5pt;border-radius:2pt;
+    margin-left:4pt;border:.5pt solid var(--blue-bd);
+  }
+  .item-time{font-size:8.7pt;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums;}
+  .item-sub{font-size:8.7pt;color:var(--text-sub);margin-bottom:1.2pt;line-height:1.36;}
+
+  ul{list-style:none;padding-left:0;}
+  li{
+    position:relative;padding-left:9.5pt;margin-bottom:1.4pt;
+    text-align:justify;font-size:9.2pt;line-height:1.5;
+  }
+  li::before{
+    content:"";position:absolute;left:1.5pt;top:5.8pt;
+    width:3pt;height:3pt;background:var(--blue-mid);border-radius:50%;
+  }
+  b{color:#0d0f12;font-weight:600;}
+  code{
+    font-family:"Cascadia Mono",Consolas,monospace;font-size:8.6pt;
+    background:#f4f6f9;padding:0 1.5pt;border-radius:2pt;color:#0b4a8f;
+  }
+  .hl{background:#fff5dd;padding:0 1pt;font-weight:600;}
+  .fill{color:var(--amber);font-weight:600;}
+
+  /* 技能 */
+  .skill-row{display:flex;margin-bottom:2pt;font-size:9.2pt;line-height:1.5;}
+  .skill-key{flex:0 0 56pt;color:var(--blue);font-weight:700;font-size:9pt;}
+  .skill-val{flex:1;text-align:justify;}
+
+  /* 评价 */
+  .summary{
+    background:var(--blue-bg);border-left:2.5pt solid var(--blue);
+    padding:4.5pt 8pt;font-size:9.2pt;line-height:1.55;text-align:justify;
+  }
+
+  @media print{
+    @page{size:A4;margin:0;}
+    body{background:#fff;}
+    .page{
+      width:210mm;height:auto;min-height:297mm;overflow:visible;margin:0;
+      padding:8mm 11.5mm 6mm 11.5mm;
+      -webkit-print-color-adjust:exact;print-color-adjust:exact;
+    }
+    section{break-inside:avoid;}
+    .item{break-inside:avoid;}
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <div class="name-block">
+      <h1>吴雨轩</h1>
+      <div class="target">应聘岗位：后端开发工程师</div>
+      <div class="meta">2027 届本科 · 计算机科学与技术 · 可实习 6 个月以上</div>
+    </div>
+    <div class="contact">
+      <div><b>18090617400</b>　3342638879@qq.com</div>
+      <div>2005.04　共青团员　现居：四川·成都</div>
+      <div>GitHub：<span class="fill">github.com/【待填写】</span></div>
+    </div>
+  </header>
+
+  <!-- 专业技能 -->
+  <section>
+    <div class="sec-title"><span class="bar"></span><h2>专业技能</h2><span class="line"></span></div>
+    <div class="skill-row">
+      <div class="skill-key">后端框架</div>
+      <div class="skill-val"><b>FastAPI</b> + Uvicorn；<b>SQLAlchemy 2.0 异步 ORM</b>（<code>pool_pre_ping</code> 连接池）；<b>Pydantic</b> 校验；<b>Alembic</b> 版本迁移。</div>
+    </div>
+    <div class="skill-row">
+      <div class="skill-key">存储与中间件</div>
+      <div class="skill-val"><b>PostgreSQL 17</b>（pgvector HNSW 向量索引、<code>SKIP LOCKED</code> 队列、<code>pg_advisory_lock</code>）；<b>Redis</b>；<b>Celery</b> + Beat；S3 对象存储（MinIO）。</div>
+    </div>
+    <div class="skill-row">
+      <div class="skill-key">语言与基础</div>
+      <div class="skill-val"><b>Python</b>（熟练，主力）、<b>C++</b>（熟练）、C。扎实的数据结构与算法基础，熟悉面向对象与常用设计模式，掌握事务、幂等、并发等后端概念。</div>
+    </div>
+    <div class="skill-row">
+      <div class="skill-key">工程能力</div>
+      <div class="skill-val">熟悉<b>事务性发件箱</b>（最终一致）、<b>熔断 / 退避重试 / 降级</b>、<b>SSE 推送</b>与断点续传、幂等设计；实践 Argon2id 哈希、令牌刷新旋转、CSRF 双提交；了解 Prometheus 与审计日志。</div>
+    </div>
+    <div class="skill-row">
+      <div class="skill-key">AI 工程</div>
+      <div class="skill-val">熟悉 <b>LangGraph / LangChain</b>，实践父子图编排、<code>interrupt</code> 人在回路、Postgres Checkpointer 持久化；具备 RAG（分块 / 向量化 / 检索）搭建经验。</div>
+    </div>
+    <div class="skill-row">
+      <div class="skill-key">工具与其他</div>
+      <div class="skill-val">Git 分支协作与 Code Review、<b>Docker / Compose</b> 编排部署、Linux、Claude Code / Codex 等 AI 编程工具。<b>CET-6 550 分</b>，可流畅阅读英文技术文档与论文。</div>
+    </div>
+  </section>
+
+  <!-- 项目经历 -->
+  <section>
+    <div class="sec-title"><span class="bar"></span><h2>项目经历</h2><span class="line"></span></div>
+
+    <div class="item">
+      <div class="item-head">
+        <div class="item-title">TeachingLearning · AI 教学工作台<span class="role">后端核心开发</span></div>
+        <div class="item-time">2026.04 - 2026.09</div>
+      </div>
+      <div class="item-sub">Python · FastAPI · PostgreSQL 17 / pgvector · Redis · Celery · SQLAlchemy 异步 ORM · Alembic · LangGraph · Docker Compose</div>
+      <ul>
+        <li>按 identity / courses / knowledge / tasks / workflows 等 10 余个业务域分层（<b>router - service - models - schemas</b>），交付 <b>41 个 REST 接口、27 张数据表、18 个迁移版本</b>，后端代码约 <b>2.2 万行</b>。</li>
+        <li>设计<b>事务性发件箱（Transactional Outbox）</b>解决任务落库与消息投递的一致性问题：单事务写入任务与发件箱行，调度器以 <code>SELECT … FOR UPDATE SKIP LOCKED</code> 批量领取，配合 <code>pg_advisory_lock</code> 并发串行、delivery_id 幂等去重与 5 分钟未确认自动重投，消除任务丢失与重复执行。</li>
+        <li>基于 <b>SSE</b> 推送任务进度，Postgres 持久化全量事件、Redis 仅作可丢失唤醒，支持 <code>Last-Event-ID</code> <b>断点续传</b>；为大模型与工具调用实现<b>三态熔断器</b>（<code>CLOSED / OPEN / HALF_OPEN</code>）+ 指数退避，按 <b>model / tool key 隔离故障域</b>，工具熔断时返回结构化错误交由模型降级，另设 Embedding 滚动 token 预算防超支。</li>
+        <li>用 pgvector 为 <b>4096 维向量建 HNSW 索引</b>（<code>vector_cosine_ops</code>）支撑 Top-K 检索，入库链路（解析 → 分块 → 向量化 → 落库）由 LangGraph 编排，采用 2400 字符 / 300 重叠的<b>句子边界优先</b>切分；安全侧实现 Argon2id 哈希、HMAC-SHA256 令牌与 Refresh Token 家族旋转、CSRF 双提交，上传在 ASGI 层限流 50 MB 并预检 ZIP 目录防范<b>解压炸弹</b>与路径穿越。</li>
+        <li>编写 <b>446 个测试用例</b>（单元 / API / 集成分层，连接级事务 + savepoint 回滚隔离），接入 ruff 与 <b>mypy strict</b>，以 <code>pytest -W error</code> 约束告警，用 Makefile 组织「静态检查 → Compose 冒烟 → Playwright E2E」三级验证；Agent 侧以 LangGraph 父图做角色鉴权与路由、子图复用，用 <code>interrupt</code> + <code>Command(resume)</code> 实现<b>人在回路</b>，基于 AsyncPostgresSaver 支持 checkpoint 分叉回滚。</li>
+      </ul>
+    </div>
+
+    <div class="item">
+      <div class="item-head">
+        <div class="item-title">船舶装备故障诊断智能问答系统<span class="role">项目负责人 · RAG 设计</span></div>
+        <div class="item-time">2025.12 - 2026.03</div>
+      </div>
+      <ul>
+        <li>设计端到端 RAG 流水线，以 <b>BM25 稀疏检索 + 向量检索混合召回</b>、交叉编码器重排序，文档召回率 <b>90.3%</b>、Faithfulness <b>81.3%</b>、<span class="hl">P95 响应低于 200 ms</span>；融合 <b>Neo4j</b> 知识图谱，用 Cypher 多跳查询实现「故障现象 → 关联设备 → 维修方案」路径推理，提升定位准确性与答案可追溯性。</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 实习与教育 -->
+  <section>
+    <div class="sec-title"><span class="bar"></span><h2>实习与教育</h2><span class="line"></span></div>
+    <div class="item">
+      <div class="item-head">
+        <div class="item-title">四川华迪信息技术有限公司<span class="role">软件工程师 · 技术组长</span></div>
+        <div class="item-time">2026.06 - 2026.07</div>
+      </div>
+      <ul>
+        <li>负责 STM32 智能驾驶小车的需求分析与方案设计，将自主导航与避障拆解为<b>感知 / 决策 / 控制</b>三模块并定义接口规范；<b>带领 3-5 人团队</b>推进开发与联调，定位根因并迭代方案，按期完成交付。</li>
+      </ul>
+    </div>
+    <div class="item">
+      <div class="item-head">
+        <div class="item-title">西南交通大学<span class="role">计算机科学与技术 · 本科</span></div>
+        <div class="item-time">2023.09 - 2027.06</div>
+      </div>
+      <ul>
+        <li>专业综合排名<b>前 20%</b>；主修数据结构、操作系统、数据库原理与设计、计算机网络、面向对象程序设计、机器学习、云计算。</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 荣誉与评价 -->
+  <section>
+    <div class="sec-title"><span class="bar"></span><h2>荣誉奖项与自我评价</h2><span class="line"></span></div>
+    <ul>
+      <li>2026.06　第 17 届中国大学生服务外包创新创业大赛<b>四川赛区三等奖</b>　｜　2025.05　第十六届蓝桥杯<b>四川赛区 C/C++ 大学 A 组三等奖</b>　｜　2024.09　<b>国家励志奖学金</b></li>
+    </ul>
+    <div class="summary">
+      独立开发过一个完整的 FastAPI 后端服务，对<b>数据一致性、幂等、故障隔离</b>等后端核心问题有真实落地经验（事务性发件箱、熔断降级、SSE 断点续传），而非仅停留在写接口。工程习惯严谨：坚持类型标注与静态检查、为关键链路补测试、用可重复的自动化流程做提交前验证；团队中承担过技术组长，能拆分模块、定义接口并推动多人按期交付。
+    </div>
+  </section>
+
+</div>
+</body>
+</html>

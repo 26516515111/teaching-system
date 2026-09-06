@@ -183,6 +183,34 @@ async def test_waiting_task_exposes_only_its_current_action_capability(
         assert "checkpoint_secret" not in result
 
 
+async def test_legacy_lesson_delivery_infers_approval_capability(
+    student_clients: tuple[TestClient, TestClient],
+) -> None:
+    owner, _ = student_clients
+    owner_id = UUID(owner.get("/api/auth/me").json()["id"])
+    async with get_sessionmaker()() as session:
+        task = await create_student_task(session, student_id=owner_id)
+        stored = await session.get(Task, task.id)
+        assert stored is not None
+        stored.status = "waiting_approval"
+        stored.task_type = "student_review"
+        session.add(
+            TaskDelivery(
+                delivery_id=uuid4(),
+                task_id=task.id,
+                status="completed",
+                result={"status": "waiting_approval"},
+                completed_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+
+    detail = owner.get(f"/api/tasks/{task.id}")
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["waiting_reason"] == "review_approval_required"
+
+
 async def test_completed_detail_exposes_current_version_latest_score_and_artifacts(
     student_clients: tuple[TestClient, TestClient],
 ) -> None:

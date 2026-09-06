@@ -57,8 +57,7 @@ async def create_attempt(
     idempotency_key: IdempotencyKey,
     subjective_scorer: SubjectiveScorerDependency,
 ) -> AttemptResponse:
-    # 答题提交由服务端评分后写入 AttemptResumeOutbox，学生图随后从 interrupt 恢复；
-    # 接口本身不直接操作 LangGraph。
+    # 答题提交由服务端独立评分并完成任务；不触发题目生成图、interrupt 或 checkpoint 恢复。
     del csrf_token
     idempotency_key = idempotency_key.strip()
     if not idempotency_key:
@@ -101,4 +100,6 @@ async def create_attempt(
         request_id=get_request_id(),
         details={"attempt_id": str(result.attempt.id)},
     )
-    return AttemptResponse.model_validate(result.attempt)
+    return AttemptResponse.model_validate(result.attempt).model_copy(
+        update={"answer_reviews": result.answer_reviews}
+    )

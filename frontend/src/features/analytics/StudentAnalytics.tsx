@@ -3,11 +3,18 @@ import { ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { listTasks } from "../../api/tasks";
+import { getStudentLearningProfile } from "../../api/courses";
 import { Problem } from "../auth/LoginPage";
-import { collectWeaknesses, errorPercent, scorePercent } from "../tasks/taskMeta";
+import { collectWeaknesses, scorePercent } from "../tasks/taskMeta";
 
 export function StudentAnalytics() {
   const tasks = useQuery({ queryKey: ["tasks"], queryFn: listTasks });
+  const courseId = tasks.data?.find((task) => task.course_id)?.course_id ?? null;
+  const profile = useQuery({
+    queryKey: ["student-learning-profile", courseId],
+    queryFn: () => getStudentLearningProfile(courseId!),
+    enabled: Boolean(courseId),
+  });
 
   if (tasks.isPending) return <p role="status">正在载入分析…</p>;
   if (tasks.error) return <Problem error={tasks.error} />;
@@ -48,25 +55,14 @@ export function StudentAnalytics() {
   const polyline = points.map((point) => `${point.x},${point.y}`).join(" ");
   const avgY = Math.round(150 - (average / 100) * 130);
 
-  // 掌握度估算：知识点出现在薄弱列表中，按相关测验平均错误率折算
-  const mastery = weaknesses
-    .map((weakness) => {
-      const related = rows.filter(
-        (task) =>
-          task.result?.score?.weaknesses?.some(
-            (item) => item.knowledge_point === weakness.knowledge_point,
-          ),
-      );
-      const errorAvg =
-        related.reduce(
-          (sum, task) => sum + errorPercent(task.result!.score!),
-          0,
-        ) / Math.max(related.length, 1);
-      return {
-        ...weakness,
-        percent: Math.max(5, Math.round(100 - errorAvg)),
-      };
-    })
+  const mastery = (profile.data?.knowledge_points ?? [])
+    .filter((item) => item.mastery_rate !== null)
+    .map((item) => ({
+      knowledge_point: item.knowledge_point,
+      percent: Math.round((item.mastery_rate ?? 0) * 100),
+      remediation: item.priority === "high" ? "优先复习并再次练习" : "继续保持并间隔复习",
+      courseId,
+    }))
     .sort((a, b) => a.percent - b.percent);
 
   return (
@@ -124,6 +120,11 @@ export function StudentAnalytics() {
         </svg>
       </div>
 
+      {profile.isPending && <p className="muted">正在载入知识点画像…</p>}
+      {profile.error && <p className="muted">知识点画像暂时不可用。</p>}
+      {!profile.isPending && !profile.error && mastery.length === 0 && (
+        <p className="muted">暂无足够数据生成知识点掌握度。</p>
+      )}
       {mastery.length > 0 && (
         <>
           <div className="sec-title">

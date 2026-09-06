@@ -31,7 +31,12 @@ def thread_config(thread_id: str) -> dict[str, dict[str, str]]:
 
 
 def snapshot_invocation(
-    profile: dict[str, object], task_input: dict[str, object]
+    profile: dict[str, object],
+    task_input: dict[str, object],
+    *,
+    branch_id: str | None = None,
+    semantic_snapshot: dict[str, object] | None = None,
+    retrieved_episodes: list[dict[str, object]] | None = None,
 ) -> dict[str, Any]:
     """Copy and validate authenticated identity plus caller task input once."""
 
@@ -49,6 +54,25 @@ def snapshot_invocation(
         "authenticated_profile": profile_snapshot,
         "task_input": task_snapshot,
     }
+    if branch_id is not None:
+        snapshot = _JSON.validate_python(deepcopy(semantic_snapshot or {}))
+        episodes = _JSON.validate_python(deepcopy(retrieved_episodes or []))
+        if not isinstance(snapshot, dict) or not isinstance(episodes, list):
+            raise ValueError("invalid_memory_snapshot")
+        state.update(
+            {
+                "branch_id": branch_id,
+                "user_memory_context": snapshot,
+                "retrieved_guidance": snapshot.get("guidance", []),
+                "retrieved_episode_context": episodes,
+                "memory_snapshot_meta": {
+                    "profile_revision": snapshot.get("profile_revision"),
+                    "snapshot_hash": snapshot.get("snapshot_hash"),
+                    "captured_at": snapshot.get("captured_at"),
+                    "degraded": snapshot.get("degraded", False),
+                },
+            }
+        )
     try:
         invocation = WorkflowInvocation.model_validate(
             {
@@ -76,9 +100,18 @@ class WorkflowRunner:
         profile: dict[str, object],
         task_input: dict[str, object],
         thread_id: str,
+        branch_id: str | None = None,
+        semantic_snapshot: dict[str, object] | None = None,
+        retrieved_episodes: list[dict[str, object]] | None = None,
     ) -> dict[str, Any]:
         # 首次执行输入身份与任务，输出公开状态或等待能力；下一跳由图内路由决定。
-        state = snapshot_invocation(profile, task_input)
+        state = snapshot_invocation(
+            profile,
+            task_input,
+            branch_id=branch_id,
+            semantic_snapshot=semantic_snapshot,
+            retrieved_episodes=retrieved_episodes,
+        )
         result = await self._graph.ainvoke(state, config=thread_config(thread_id))
         return _surface_interrupt(result)
 
@@ -145,6 +178,8 @@ class PostgresWorkflowRunner:
         self,
         connection_string: str,
         runtime: WorkflowRuntime | GraphFactory,
+        *,
+        setup_on_open: bool = True,
     ) -> None:
         self._connection_string = connection_string
         self._runtime = (
@@ -152,13 +187,15 @@ class PostgresWorkflowRunner:
             if isinstance(runtime, WorkflowRuntime)
             else WorkflowRuntime.legacy(runtime)
         )
+        self._setup_on_open = setup_on_open
         self._manager: Any | None = None
         self._compiled_runtime: CompiledWorkflowRuntime | None = None
 
     async def __aenter__(self) -> Self:
         self._manager = AsyncPostgresSaver.from_conn_string(self._connection_string)
         saver = await self._manager.__aenter__()
-        await saver.setup()
+        if self._setup_on_open:
+            await saver.setup()
         self._compiled_runtime = self._runtime.compile(saver)
         return self
 
@@ -193,6 +230,9 @@ class PostgresWorkflowRunner:
         profile: dict[str, object],
         task_input: dict[str, object],
         thread_id: str,
+        branch_id: str | None = None,
+        semantic_snapshot: dict[str, object] | None = None,
+        retrieved_episodes: list[dict[str, object]] | None = None,
     ) -> dict[str, Any]:
         role = profile.get("role")
         raw_version = task_input.get("workflow_architecture_version")
@@ -202,7 +242,12 @@ class PostgresWorkflowRunner:
             architecture_version,
         )
         return await selected_runner.invoke(
-            profile=profile, task_input=task_input, thread_id=thread_id
+            profile=profile,
+            task_input=task_input,
+            thread_id=thread_id,
+            branch_id=branch_id,
+            semantic_snapshot=semantic_snapshot,
+            retrieved_episodes=retrieved_episodes,
         )
 
     async def resume(

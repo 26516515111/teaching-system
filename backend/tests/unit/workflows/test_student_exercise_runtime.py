@@ -104,7 +104,7 @@ def student_runner(store: RecordingExerciseStore) -> WorkflowRunner:
 
 
 @pytest.mark.asyncio
-async def test_self_exercise_without_initial_version_reaches_answer_wait() -> None:
+async def test_self_exercise_without_initial_version_completes_generation() -> None:
     store = RecordingExerciseStore()
     task_id = uuid4()
 
@@ -126,9 +126,9 @@ async def test_self_exercise_without_initial_version_reaches_answer_wait() -> No
         thread_id=f"task-{task_id}",
     )
 
-    assert result["status"] == "waiting_answer"
-    assert result["waiting_reason"] == "self_exercise_attempt_required"
-    assert result["version_id"] == str(store.version_id)
+    assert result["status"] == "completed"
+    assert result.get("waiting_reason") is None
+    assert result["version_id"] == store.version_id
 
 
 @pytest.mark.asyncio

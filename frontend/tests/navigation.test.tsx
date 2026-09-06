@@ -1,10 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Course, CourseDocument } from "../src/api/courses";
 import { renderApp, studentUser, task, teacherUser } from "./helpers";
-import type { ApprovalView } from "../src/api/tasks";
+import type { ApprovalView, Task } from "../src/api/tasks";
 
 const queueApproval: ApprovalView = {
   version: {
@@ -71,9 +71,7 @@ describe("side navigation", () => {
 
     expect(await screen.findByRole("heading", { name: "任务" })).toBeVisible();
     // 右侧上下文面板也会汇总进行中的任务，断言限定在主内容区。
-    expect(
-      within(screen.getByRole("main")).getByText("排队中"),
-    ).toBeVisible();
+    expect(within(screen.getByRole("main")).getByText("排队中")).toBeVisible();
   });
 
   it("opens the document workspace across accessible courses", async () => {
@@ -129,7 +127,7 @@ describe("side navigation", () => {
       task_type: "teacher_prep",
       version_id: queueApproval.version.id,
     });
-    const { fetchMock } = renderApp({
+    const { fetchMock, queryClient } = renderApp({
       user: teacherUser(),
       tasks: [pending],
       task: pending,
@@ -140,6 +138,10 @@ describe("side navigation", () => {
     expect(await screen.findByTestId("version-preview")).toHaveTextContent(
       "牛顿定律备课草稿",
     );
+    expect(screen.getByLabelText("质量校验")).toHaveTextContent(
+      "已完成校验，等待审批",
+    );
+    expect(screen.getByRole("heading", { name: "引用与来源" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "批准" }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
@@ -147,5 +149,108 @@ describe("side navigation", () => {
         expect.objectContaining({ method: "POST" }),
       ),
     );
+    expect(
+      await screen.findByText("已提交，工作流继续生成/完成。"),
+    ).toBeVisible();
+    expect(screen.queryByTestId("version-preview")).not.toBeInTheDocument();
+    expect(queryClient.getQueryData<Task[]>(["tasks"])?.[0]).toMatchObject({
+      id: pending.id,
+      status: "queued",
+      waiting_reason: null,
+    });
+  });
+
+  it("shows student approval cards with quality and a source empty state", async () => {
+    const studentApproval: ApprovalView = {
+      version: {
+        ...queueApproval.version,
+        content_type: "student_review",
+        content: {
+          audience: "student",
+          title: "复习提纲",
+          sections: [{ heading: "要点", body: "复习力与运动" }],
+        },
+      },
+      approval: null,
+    };
+    const pending = task("waiting_approval", {
+      version_id: studentApproval.version.id,
+      waiting_reason: "review_approval_required",
+    });
+    renderApp({
+      user: studentUser(),
+      tasks: [pending],
+      task: pending,
+      approval: studentApproval,
+      initialEntries: ["/approvals"],
+    });
+
+    expect(await screen.findByTestId("version-preview")).toHaveTextContent(
+      "复习提纲",
+    );
+    expect(screen.getByLabelText("质量校验")).toHaveTextContent(
+      "已完成校验，等待审批",
+    );
+    expect(screen.getByText("未提供引用来源。")).toBeVisible();
+  });
+
+  it("lets teachers preview and publish generated exercises", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const pending = task("waiting_approval", {
+      owner_id: teacherUser().id,
+      owner_role: "teacher",
+      task_type: "teacher_exercise",
+      waiting_reason: "teacher_confirmation_required",
+      input_snapshot: { topic: "牛顿第二定律练习" },
+      version_id: "99999999-9999-4999-8999-999999999999",
+      result: {
+        exercises: [
+          {
+            id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            exercise_type: "objective",
+            prompt: "合力不变时，质量增大，加速度如何变化？",
+            options: ["增大", "减小"],
+            knowledge_point: "牛顿第二定律",
+            max_score: "2",
+          },
+        ],
+      },
+    });
+    const { fetchMock, queryClient } = renderApp({
+      user: teacherUser(),
+      tasks: [pending],
+      task: pending,
+      initialEntries: ["/approvals"],
+    });
+
+    expect(await screen.findByText("合力不变时，质量增大，加速度如何变化？")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "发布给学生" }));
+
+    expect(window.confirm).toHaveBeenCalledWith(
+      "确认将“牛顿第二定律练习”发布给课程中的所有学生吗？",
+    );
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/tasks/${pending.id}/publish`,
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    expect(await screen.findByText("题目已发布给 1 名学生。")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "发布给学生" })).not.toBeInTheDocument();
+    expect(queryClient.getQueryData<Task[]>(["tasks"])?.[0]).toMatchObject({
+      id: pending.id,
+      status: "completed",
+      waiting_reason: null,
+    });
+  });
+
+  it("gives students the shared approval navigation entry", async () => {
+    renderApp({ user: studentUser(), courses: [navigationCourse] });
+
+    const navigation = await screen.findByRole("navigation");
+    expect(
+      within(navigation).getByRole("link", { name: "审批" }),
+    ).toHaveAttribute("href", "/approvals");
   });
 });

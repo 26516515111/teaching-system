@@ -22,6 +22,7 @@ class RegistrationRequest(BaseModel):
     subject: str | None = Field(default=None, max_length=100)
     teaching_grade: str | None = Field(default=None, max_length=100)
     teaching_style: str | None = Field(default=None, max_length=200)
+    verification_code: str = Field(default="000000", min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
 
     @field_validator("email")
     @classmethod
@@ -87,6 +88,24 @@ class LoginRequest(BaseModel):
     @classmethod
     def normalize_login(cls, value: str) -> str:
         return value.strip().lower()
+
+
+class EmailVerificationRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        local, separator, domain = normalized.partition("@")
+        if not separator or not local or not domain or "." not in domain:
+            raise ValueError("email must be a valid address")
+        return normalized
+
+
+class EmailVerificationResponse(BaseModel):
+    detail: str = "verification_code_sent"
+    retry_after_seconds: int
 
 
 class UserResponse(BaseModel):

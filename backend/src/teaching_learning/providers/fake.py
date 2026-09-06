@@ -33,6 +33,25 @@ class FakeChatProvider:
             ),
             "local lesson",
         )
+        if '"response_schema": "lesson_plan_suggestion"' in prompt:
+            try:
+                request = json.loads(prompt)
+                course = request.get("course", {})
+                draft = request.get("current_draft", {})
+                materials = request.get("selected_materials", [])
+                course_name = str(course.get("name", "课程"))
+                topic = str(draft.get("topic", "")).strip() or f"{course_name}核心内容"
+                reference = str(draft.get("reference_content", "")).strip()
+                if not reference and materials:
+                    reference = str(materials[0].get("content", ""))[:500]
+                reference = reference or f"围绕{topic}设计教学目标、活动与课堂评价。"
+                return json.dumps(
+                    {"topic": topic, "reference_content": reference},
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+            except (AttributeError, TypeError, ValueError):
+                pass
         return json.dumps(
             {
                 "title": "Offline teaching plan",

@@ -168,7 +168,9 @@ class SqlExerciseSetStore:
             }
         task.version_id = version.id
         task.status = (
-            "completed" if task.owner_role is UserRole.TEACHER else "waiting_answer"
+            "waiting_approval"
+            if task.owner_role is UserRole.TEACHER
+            else "waiting_answer"
         )
         await session.commit()
         return PersistedExerciseSet(

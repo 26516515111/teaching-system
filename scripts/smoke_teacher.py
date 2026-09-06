@@ -27,23 +27,42 @@ def request(client: httpx.Client, method: str, path: str, **kwargs: Any) -> Any:
     return response
 
 
-def wait_status(
-    client: httpx.Client, task_id: str, wanted: set[str], timeout: float
+def approve_until_completed(
+    client: httpx.Client, task_id: str, timeout: float, origin: str
 ) -> dict[str, Any]:
+    """Approve every workflow checkpoint while respecting one total timeout."""
+
     deadline = time.monotonic() + timeout
     previous = ""
+    approved_versions: set[str] = set()
     while time.monotonic() < deadline:
         task = request(client, "GET", f"/api/tasks/{task_id}").json()
         status = task["status"]
         if status != previous:
             print(f"task_id={task_id} thread_id={task['thread_id']} status={status}")
             previous = status
-        if status in wanted:
+        if status == "completed":
             return task
         if status in {"failed", "needs_attention"}:
             raise SmokeError(f"task_terminal_failure: {task.get('error') or status}")
+        if status == "waiting_approval":
+            approval = request(client, "GET", f"/api/tasks/{task_id}/approval").json()
+            version_id = approval["version"]["id"]
+            if version_id not in approved_versions:
+                print(f"task_id={task_id} approving_version={version_id}")
+                request(
+                    client,
+                    "POST",
+                    f"/api/tasks/{task_id}/approval",
+                    headers={
+                        **csrf_headers(client.cookies, origin),
+                        "Idempotency-Key": f"teacher-{task_id}-{version_id}",
+                    },
+                    json={"version_id": version_id, "decision": "approved"},
+                )
+                approved_versions.add(version_id)
         time.sleep(0.5)
-    raise SmokeError(f"task_timeout waiting for {sorted(wanted)}")
+    raise SmokeError("task_timeout waiting for completed")
 
 
 def main() -> None:
@@ -54,7 +73,12 @@ def main() -> None:
     parser.add_argument("--password", default="TeacherMvp!2026")
     args = parser.parse_args()
     origin = args.base_url.rstrip("/")
-    with httpx.Client(base_url=origin, timeout=20.0, follow_redirects=True) as client:
+    with httpx.Client(
+        base_url=origin,
+        timeout=20.0,
+        follow_redirects=True,
+        trust_env=False,
+    ) as client:
         request(
             client,
             "POST",
@@ -89,19 +113,7 @@ def main() -> None:
             },
         ).json()
         task_id = created["id"]
-        waiting = wait_status(client, task_id, {"waiting_approval"}, args.timeout)
-        approval = request(client, "GET", f"/api/tasks/{task_id}/approval").json()
-        request(
-            client,
-            "POST",
-            f"/api/tasks/{task_id}/approval",
-            headers={
-                **csrf_headers(client.cookies, origin),
-                "Idempotency-Key": f"teacher-{task_id}",
-            },
-            json={"version_id": approval["version"]["id"], "decision": "approved"},
-        )
-        completed = wait_status(client, task_id, {"completed"}, args.timeout)
+        completed = approve_until_completed(client, task_id, args.timeout, origin)
         artifacts = completed["result"]["artifacts"]
         by_format = {artifact["format"]: artifact for artifact in artifacts}
         for artifact_format, validator in {"docx": validate_docx}.items():
@@ -113,7 +125,7 @@ def main() -> None:
             ).content
             validator(payload)
             print(f"artifact_id={artifact['id']} format={artifact_format}")
-        print(f"teacher_smoke=ok task_id={task_id} thread_id={waiting['thread_id']}")
+        print(f"teacher_smoke=ok task_id={task_id} thread_id={completed['thread_id']}")
 
 
 if __name__ == "__main__":

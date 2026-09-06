@@ -32,6 +32,7 @@ def build_teacher_parent_graph(
             "task_id",
             "task_type",
             "status",
+            "waiting_reason",
             "version_id",
             "approved_version_id",
             "attention_summary",

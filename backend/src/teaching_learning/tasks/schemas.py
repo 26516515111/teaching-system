@@ -10,11 +10,13 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
+    TypeAdapter,
     field_validator,
     model_validator,
 )
 
 from teaching_learning.approvals.models import ContentType
+from teaching_learning.assessments.schemas import AnswerReview
 from teaching_learning.artifacts.models import ArtifactFormat
 from teaching_learning.workflows.content_models import RoleContent
 
@@ -36,7 +38,34 @@ WaitingReason = Literal[
     "teacher_confirmation_required",
     "wrong_book_selection_required",
 ]
+_UUID_LIST = TypeAdapter(list[UUID])
 _SOURCE_EXERCISE_IDS_BY_CLONE = "_source_exercise_ids_by_clone"
+
+
+class KnowledgeScope(BaseModel):
+    """The only document range accepted from task creation clients."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["all_documents", "selected_documents"] = "all_documents"
+    selected_document_ids: list[UUID] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def validate_selection(self) -> "KnowledgeScope":
+        if len(self.selected_document_ids) != len(set(self.selected_document_ids)):
+            raise ValueError("duplicate_selected_document_id")
+        if self.mode == "all_documents" and self.selected_document_ids:
+            raise ValueError("unexpected_selected_document_ids")
+        if self.mode == "selected_documents" and not self.selected_document_ids:
+            raise ValueError("selected_documents_required")
+        return self
+
+
+class PlanGenerationOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    length: Literal["concise", "standard", "detailed"] = "standard"
+    style: Literal["lecture", "interactive", "inquiry", "project_based"] = "lecture"
 
 
 class TaskCreateRequest(BaseModel):
@@ -49,9 +78,21 @@ class TaskCreateRequest(BaseModel):
     @model_validator(mode="after")
     def validate_mode_input(self) -> "TaskCreateRequest":
         data = self.input
+        if "material_ids" in data:
+            material_ids = _UUID_LIST.validate_python(data["material_ids"])
+            if len(material_ids) != len(set(material_ids)):
+                raise ValueError("duplicate_material_id")
         if self.task_type in {"teacher_prep", "lesson_plan"}:
-            if not isinstance(data.get("topic"), str):
+            topic = data.get("topic")
+            if not isinstance(topic, str) or not topic.strip():
                 raise ValueError("lesson_topic_required")
+            plan_prompt = data.get("plan_prompt", topic)
+            if not isinstance(plan_prompt, str) or not plan_prompt.strip():
+                raise ValueError("plan_prompt_required")
+            if len(plan_prompt.strip()) > 20_000:
+                raise ValueError("plan_prompt_too_long")
+            self._validate_knowledge_scope(data)
+            self._validate_generation_options(data)
             enabled = data.get("search_enabled", False)
             query = data.get("search_query", "")
             if enabled and (not isinstance(query, str) or not query.strip()):
@@ -64,8 +105,24 @@ class TaskCreateRequest(BaseModel):
                 raise ValueError("question_image_required")
             if source_type == "text" and not data.get("question_text"):
                 raise ValueError("question_text_required")
-            if source_type == "course_material" and not data.get("material_ids"):
-                raise ValueError("exercise_material_required")
+            if source_type == "course_material":
+                self._validate_knowledge_scope(data, legacy_material_ids=True)
+                question_types = data.get("question_types")
+                if not isinstance(question_types, list) or not question_types:
+                    raise ValueError("question_types_required")
+                if any(
+                    item not in {"objective", "subjective"} for item in question_types
+                ):
+                    raise ValueError("invalid_question_type")
+                if data.get("difficulty", "medium") not in {"easy", "medium", "hard"}:
+                    raise ValueError("invalid_question_difficulty")
+                count = data.get("question_count", 1)
+                if (
+                    not isinstance(count, int)
+                    or isinstance(count, bool)
+                    or not 1 <= count <= 100
+                ):
+                    raise ValueError("invalid_question_count")
             if source_type in {"image", "text"} and not data.get("teacher_answer"):
                 raise ValueError("teacher_answer_required")
         elif self.task_type in {"student_review", "review_material"}:
@@ -81,6 +138,68 @@ class TaskCreateRequest(BaseModel):
             if not data.get("question_types"):
                 raise ValueError("question_types_required")
         return self
+
+    @staticmethod
+    def _validate_knowledge_scope(
+        data: dict[str, JsonValue], *, legacy_material_ids: bool = False
+    ) -> None:
+        raw_scope = data.get("knowledge_scope")
+        if raw_scope is None:
+            # Old clients selected files through material_ids. Preserve that payload
+            # while normalizing it in the service before the workflow is invoked.
+            if legacy_material_ids and data.get("material_ids"):
+                _UUID_LIST.validate_python(data["material_ids"])
+            return
+        scope = KnowledgeScope.model_validate(raw_scope)
+        if legacy_material_ids and scope.mode == "selected_documents":
+            return
+
+    @staticmethod
+    def _validate_generation_options(data: dict[str, JsonValue]) -> None:
+        raw_options = data.get("generation_options")
+        if raw_options is not None:
+            PlanGenerationOptions.model_validate(raw_options)
+
+
+class TaskFeedbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rating: Literal["positive", "negative"]
+
+
+class TaskFeedbackResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    task_id: UUID
+    branch_id: UUID
+    rating: Literal["positive", "negative"]
+    profile_update_status: str
+    created_at: datetime
+
+
+class LessonPlanSuggestionRequest(BaseModel):
+    """生成教案表单提示所需的最小可信输入。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    course_id: UUID
+    material_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    topic: str = Field(default="", max_length=500)
+    reference_content: str = Field(default="", max_length=20_000)
+
+    @model_validator(mode="after")
+    def normalize_input(self) -> "LessonPlanSuggestionRequest":
+        self.topic = self.topic.strip()
+        self.reference_content = self.reference_content.strip()
+        if len(self.material_ids) != len(set(self.material_ids)):
+            raise ValueError("duplicate_material_id")
+        return self
+
+
+class LessonPlanSuggestionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    topic: str = Field(min_length=1, max_length=500)
+    reference_content: str = Field(min_length=1, max_length=20_000)
 
 
 class ManualReviewResumeRequest(BaseModel):
@@ -137,6 +256,14 @@ class WrongBookSelectionResponse(BaseModel):
     created_at: datetime
 
 
+class ExercisePublicationResponse(BaseModel):
+    task_id: UUID
+    version_id: UUID
+    assigned_count: int = Field(ge=0)
+    student_task_ids: list[UUID]
+    published_at: datetime
+
+
 class ExerciseResult(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -185,6 +312,7 @@ class TaskResult(BaseModel):
     version: ContentVersionResult | None
     score: ScoreResult | None
     artifacts: list[ArtifactResult]
+    answer_reviews: list[AnswerReview] = Field(default_factory=list)
 
 
 class TaskAttentionDetail(BaseModel):
@@ -234,3 +362,17 @@ class TaskResponse(BaseModel):
             for key, item in value.items()
             if key != _SOURCE_EXERCISE_IDS_BY_CLONE
         }
+
+
+class TaskDeletionResponse(BaseModel):
+    """An owner-visible audit record for a soft-deleted preparation task."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    task_id: UUID
+    course_id: UUID | None
+    task_type: str | None
+    topic: str | None
+    prior_status: str
+    deleted_at: datetime
+    deleted_by_id: UUID

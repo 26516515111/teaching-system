@@ -47,12 +47,11 @@ class SqlWrongBookStore:
                         for exercise_id in selected
                     ]
                 )
-                .on_conflict_do_nothing(
-                    index_elements=["student_id", "exercise_id"]
-                )
+                .on_conflict_do_nothing(index_elements=["student_id", "exercise_id"])
             )
             await session.commit()
         return selected
+
     def __init__(self, session: AsyncSession | None = None) -> None:
         self._provided_session = session
 

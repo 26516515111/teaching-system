@@ -42,6 +42,22 @@ def test_chunk_overlap_repeats_context_without_empty_chunks() -> None:
     assert all(chunk.text for chunk in chunks)
 
 
+def test_chunking_prefers_sentence_boundary_near_target_size() -> None:
+    blocks = [
+        TextBlock(
+            "第一句介绍核心概念。第二句提供完整例子。第三句用于检查切片边界。",
+            {"line": 1},
+            {"kind": "paragraph"},
+        )
+    ]
+
+    chunks = chunk_blocks(blocks, chunk_size=22, overlap=3)
+
+    assert len(chunks) >= 2
+    assert chunks[0].text.endswith("。")
+    assert chunks[0].text[-3:] == chunks[1].text[:3]
+
+
 @pytest.mark.parametrize(
     ("chunk_size", "overlap"),
     [(0, 0), (-1, 0), (10, -1), (10, 10), (10, 11)],

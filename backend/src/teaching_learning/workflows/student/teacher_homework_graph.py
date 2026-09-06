@@ -20,6 +20,7 @@ from teaching_learning.workflows.student.wrong_book_graph import (
 
 class TeacherHomeworkState(BaseModel):
     """教师作业状态：准备学生副本，等待评分，再按学生选择保存错题。"""
+
     model_config = ConfigDict(extra="forbid")
 
     thread_id: str

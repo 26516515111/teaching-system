@@ -35,13 +35,14 @@ def build_teacher_preparation_graph(
     *,
     checkpointer: Any | None = None,
     generator: TeacherContentGenerator = generate_teacher_content,
+    llm_invoked: bool = False,
 ) -> Any:
     """Compile teacher preparation with injectable async boundaries."""
 
     # 教师备课将生成、确定性质量检查、持久化和人工审批拆成独立边界，
     # 这样每个阶段都能基于 checkpoint 安全恢复。
     graph = StateGraph(TeacherPreparationState)
-    generate_node: Any = make_generate_node(generator)
+    generate_node: Any = make_generate_node(generator, llm_invoked=llm_invoked)
     persist_node: Any = make_persist_node(persistence)
     graph.add_node("generate", generate_node)
     graph.add_node("quality", inspect_quality)

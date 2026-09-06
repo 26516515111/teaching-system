@@ -10,8 +10,10 @@ from langgraph.types import interrupt
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from teaching_learning.approvals.models import ContentType
+from teaching_learning.shared.workflow_logging import emit_workflow_event
 from teaching_learning.workflows.common.contracts.events import (
     ApprovalDecisionEnvelope,
+    ResumeEvent,
 )
 from teaching_learning.workflows.content_models import (
     CitationRef,
@@ -157,6 +159,28 @@ def quality_check(content: TeacherMaterialContent) -> QualityReport:
     )
 
 
+def _quality_log_details(content: TeacherMaterialContent) -> dict[str, object]:
+    """输出匿名位置和长度，日志不包含教案正文。"""
+
+    return {
+        "short_lesson_sections": [
+            {"section_index": index, "body_chars": len("".join(section.body.split()))}
+            for index, section in enumerate(content.lesson.sections)
+            if len("".join(section.body.split())) < 20
+        ],
+        "long_slide_bullets": [
+            {
+                "slide_index": slide_index,
+                "bullet_index": bullet_index,
+                "bullet_chars": len(bullet),
+            }
+            for slide_index, slide in enumerate(content.slides)
+            for bullet_index, bullet in enumerate(slide.bullets)
+            if len(bullet) > 80
+        ],
+    }
+
+
 async def generate_teacher_content(
     state: TeacherPreparationState,
 ) -> TeacherMaterialContent:
@@ -171,7 +195,12 @@ async def generate_teacher_content(
     feedback = state.get("rejection_feedback")
     if feedback:
         prepared_sections.append(
-            ("Requested revision", prepare_teacher_section_text(feedback))
+            (
+                "Requested revision",
+                prepare_teacher_section_text(
+                    f"请根据审批意见补充以下教学内容：{feedback}"
+                ),
+            )
         )
     sections = [
         LessonSection(
@@ -209,17 +238,49 @@ async def generate_teacher_content(
 
 def make_generate_node(
     generator: TeacherContentGenerator,
+    *,
+    llm_invoked: bool = False,
 ) -> Callable[[TeacherPreparationState], Awaitable[TeacherPreparationState]]:
     async def generate(state: TeacherPreparationState) -> TeacherPreparationState:
         # 生成器返回结构化内容；在质量路由检查草稿前，
         # 先把校验结果和尝试次数写入 LangGraph 状态。
-        content = await generator(state)
+        attempt = state.get("quality_attempts", 0) + 1
+        emit_workflow_event(
+            "teacher.generate.started",
+            task_id=state.get("task_id"),
+            details={
+                "attempt": attempt,
+                "llm_invoked": llm_invoked,
+                "has_previous_draft": bool(state.get("draft_content")),
+                "quality_issues": state.get("quality_feedback", []),
+                "has_manual_feedback": bool(state.get("manual_review_feedback")),
+            },
+        )
+        try:
+            content = await generator(state)
+        except Exception as error:
+            emit_workflow_event(
+                "teacher.generate.failed",
+                task_id=state.get("task_id"),
+                details={
+                    "attempt": attempt,
+                    "error_type": error.__class__.__name__,
+                },
+                level=40,
+            )
+            raise
+        emit_workflow_event(
+            "teacher.generate.completed",
+            task_id=state.get("task_id"),
+            details={"attempt": attempt, "llm_invoked": llm_invoked},
+        )
         return {
             "status": "quality_check",
             "draft_content": TeacherMaterialContent.model_validate(content).model_dump(
                 mode="json"
             ),
-            "quality_attempts": state.get("quality_attempts", 0) + 1,
+            "quality_attempts": attempt,
+            "llm_invoked": llm_invoked,
             "processed_event_ids": state.get("processed_event_ids", []),
             "revision_count": state.get("revision_count", 0),
             "resume_valid": False,
@@ -231,8 +292,18 @@ def make_generate_node(
 def inspect_quality(state: TeacherPreparationState) -> TeacherPreparationState:
     # 质量检查是生成和持久化之间的纯判断节点，不修改内容本身；
     # 失败草稿会携带问题编码回到生成节点进行修订。
-    report = quality_check(
-        TeacherMaterialContent.model_validate(state["draft_content"])
+    content = TeacherMaterialContent.model_validate(state["draft_content"])
+    report = quality_check(content)
+    emit_workflow_event(
+        "teacher.quality.checked",
+        task_id=state.get("task_id"),
+        details={
+            "attempt": state.get("quality_attempts", 0),
+            "passed": report.passed,
+            "quality_issues": report.issue_codes,
+            **_quality_log_details(content),
+        },
+        level=20 if report.passed else 30,
     )
     if report.passed:
         return {
@@ -275,6 +346,11 @@ def make_persist_node(
             content=TeacherMaterialContent.model_validate(state["draft_content"]),
             rejection_feedback=state.get("rejection_feedback"),
         )
+        emit_workflow_event(
+            "teacher.persist.completed",
+            task_id=state.get("task_id"),
+            details={"version_id": str(version_id), "has_parent": parent is not None},
+        )
         return {
             "status": "waiting_approval",
             "version_id": str(version_id),
@@ -295,6 +371,50 @@ def _matches_waiting_state(
     )
 
 
+def _legacy_approval_event(
+    state: TeacherPreparationState, raw: object
+) -> ApprovalDecisionEnvelope | None:
+    """Accept the persisted V2 wrapper at the legacy teacher interrupt boundary."""
+
+    try:
+        return ApprovalDecisionEnvelope.model_validate(raw)
+    except (TypeError, ValueError, ValidationError):
+        pass
+    try:
+        event = ResumeEvent.model_validate(raw)
+        thread_id = state["thread_id"]
+        actor_id = UUID(state["actor_id"])
+        task_id = UUID(state["task_id"])
+        version_id = UUID(state["version_id"])
+        processed_event_ids = [
+            UUID(item) for item in state.get("processed_event_ids", [])
+        ]
+    except (KeyError, TypeError, ValueError, ValidationError):
+        return None
+    if not event.matches(
+        thread_id=thread_id,
+        task_id=task_id,
+        version_id=version_id,
+        actor_id=actor_id,
+        event_type="approval_decision",
+        processed_event_ids=processed_event_ids,
+    ):
+        return None
+    try:
+        return ApprovalDecisionEnvelope.model_validate(
+            {
+                "event_id": event.event_id,
+                "task_id": event.task_id,
+                "version_id": event.version_id,
+                "kind": "approval_decision",
+                "decision": event.payload.get("decision"),
+                "feedback": event.payload.get("feedback"),
+            }
+        )
+    except ValidationError:
+        return None
+
+
 def await_approval(state: TeacherPreparationState) -> TeacherPreparationState:
     # checkpoint 会一直暂停，直到审批 outbox 恢复完全匹配的任务和版本；
     # 过期或格式错误的事件会让图继续保持等待状态。
@@ -305,12 +425,28 @@ def await_approval(state: TeacherPreparationState) -> TeacherPreparationState:
             "version_id": state["version_id"],
         }
     )
-    try:
-        event = ApprovalDecisionEnvelope.model_validate(raw)
-    except (TypeError, ValueError, ValidationError):
+    event = _legacy_approval_event(state, raw)
+    if event is None:
+        emit_workflow_event(
+            "teacher.approval.resume_rejected",
+            task_id=state.get("task_id"),
+            details={"reason": "invalid_envelope"},
+            level=30,
+        )
         return {"resume_valid": False, "status": "waiting_approval"}
     if not _matches_waiting_state(state, event):
+        emit_workflow_event(
+            "teacher.approval.resume_rejected",
+            task_id=state.get("task_id"),
+            details={"reason": "state_mismatch"},
+            level=30,
+        )
         return {"resume_valid": False, "status": "waiting_approval"}
+    emit_workflow_event(
+        "teacher.approval.resumed",
+        task_id=state.get("task_id"),
+        details={"decision": event.decision},
+    )
     processed = [*state.get("processed_event_ids", []), str(event.event_id)]
     if event.decision == "approved":
         return {
@@ -351,4 +487,13 @@ def route_after_approval(
 
 
 def finish_attention(state: TeacherPreparationState) -> TeacherPreparationState:
+    emit_workflow_event(
+        "teacher.needs_attention",
+        task_id=state.get("task_id"),
+        details={
+            "attempt": state.get("quality_attempts", 0),
+            "quality_issues": state.get("quality_issues", []),
+        },
+        level=30,
+    )
     return {"status": "needs_attention"}

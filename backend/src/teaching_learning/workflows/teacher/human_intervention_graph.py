@@ -14,6 +14,7 @@ from teaching_learning.workflows.common.contracts.events import ResumeEvent
 
 class HumanInterventionState(BaseModel):
     """教师人工确认状态：输入被拒草稿，输出接受或继续修改的明确动作。"""
+
     model_config = ConfigDict(extra="forbid")
 
     thread_id: str

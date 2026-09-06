@@ -14,6 +14,7 @@ from teaching_learning.workflows.common.contracts.events import ResumeEvent
 
 class ApprovalState(BaseModel):
     """审批状态：输入内容版本，输出经身份和幂等校验的审批决定。"""
+
     model_config = ConfigDict(extra="forbid")
 
     thread_id: str

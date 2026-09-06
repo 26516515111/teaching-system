@@ -14,21 +14,39 @@ from teaching_learning.providers.fake import (
     FakeObjectStorage,
     FakeSearchProvider,
 )
+from teaching_learning.providers.llm_factory import LLMFactory
 from teaching_learning.providers.search import SearchProvider, TavilySearchProvider
 from teaching_learning.providers.storage import LocalObjectStorage, ObjectStorage
 from teaching_learning.providers.storage_s3 import S3ObjectStorage
+
+_CHAT_FACTORIES: dict[int, LLMFactory] = {}
 
 
 def chat_provider(settings: Settings | None = None) -> ChatProvider:
     config = settings or get_settings()
     if config.fake_providers:
         return FakeChatProvider()
-    return OpenAICompatibleChatProvider(
-        api_key=config.chat_api_key,
-        base_url=config.chat_base_url,
-        model=config.chat_model,
-        timeout_seconds=config.chat_timeout_seconds,
-        max_connections=config.chat_max_connections,
+    factory = _CHAT_FACTORIES.get(id(config))
+    if factory is None:
+        factory = LLMFactory(
+            provider_builder=lambda: OpenAICompatibleChatProvider(
+                api_key=config.chat_api_key,
+                base_url=config.chat_base_url,
+                model=config.chat_model,
+                timeout_seconds=config.chat_timeout_seconds,
+                max_connections=config.chat_max_connections,
+                max_output_tokens=config.chat_max_output_tokens,
+            ),
+            max_retries=config.chat_max_retries,
+            initial_delay=config.chat_retry_initial_delay_seconds,
+            backoff_multiplier=config.chat_retry_backoff_multiplier,
+            max_delay=config.chat_retry_max_delay_seconds,
+            failure_threshold=config.chat_circuit_failure_threshold,
+            recovery_seconds=config.chat_circuit_recovery_seconds,
+        )
+        _CHAT_FACTORIES[id(config)] = factory
+    return factory.build(
+        f"openai-compatible:{config.chat_base_url}:{config.chat_model}"
     )
 
 

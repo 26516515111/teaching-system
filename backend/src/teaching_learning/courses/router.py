@@ -32,6 +32,8 @@ from teaching_learning.courses.service import (
     rotate_course_invite,
 )
 from teaching_learning.identity.dependencies import CsrfToken, CurrentUser, DbSession
+from teaching_learning.learning_profiles.schemas import StudentLearningProfile
+from teaching_learning.learning_profiles.service import read_student_learning_profile
 from teaching_learning.shared.audit import emit_audit_event
 from teaching_learning.shared.problems import get_request_id
 
@@ -138,6 +140,24 @@ async def detail(
     except ForbiddenError as error:
         raise _forbidden(error) from error
     return CourseResponse.model_validate(course)
+
+
+@router.get("/{course_id}/learning-profile", response_model=StudentLearningProfile)
+async def learning_profile(
+    course_id: UUID,
+    session: DbSession,
+    user: CurrentUser,
+) -> StudentLearningProfile:
+    try:
+        require_student(user)
+        return await read_student_learning_profile(
+            session,
+            actor_id=user.id,
+            course_id=course_id,
+            knowledge_points=[],
+        )
+    except PermissionError as error:
+        raise _forbidden(ForbiddenError(str(error))) from error
 
 
 @router.post("/{course_id}/invite/rotate", response_model=InviteResponse)

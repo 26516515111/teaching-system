@@ -277,9 +277,7 @@ class OpenAICompatibleEmbeddingProvider(EmbeddingProvider):
                     "input": texts,
                     "encoding_format": "float",
                     **(
-                        {"dimensions": self._dimension}
-                        if self._send_dimensions
-                        else {}
+                        {"dimensions": self._dimension} if self._send_dimensions else {}
                     ),
                 },
             ) as response:

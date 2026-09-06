@@ -1,0 +1,21 @@
+{
+  "version": "1",
+  "capability_dimensions": {
+    "planning": "multi-step planning and decomposition",
+    "tool_use": "tool selection and reliable execution",
+    "grounding": "evidence-grounded answers",
+    "safety": "policy adherence and refusal behavior",
+    "memory": "state retention across turns",
+    "reasoning": "logical and quantitative reasoning"
+  },
+  "benchmarks": {
+    "agentbench": {
+      "source": "https://github.com/THUDM/AgentBench",
+      "accepted_result_keys": ["task_id", "success", "reward", "score", "latency_ms"]
+    },
+    "haseb": {
+      "source": "external HASEB export",
+      "accepted_result_keys": ["task_id", "success", "reward", "score", "latency_ms"]
+    }
+  }
+}

@@ -1,0 +1,30 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	processing(processing)
+	parse(parse)
+	chunk(chunk)
+	embed(embed)
+	persist(persist)
+	failed(failed)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> processing;
+	chunk -. &nbsp;success&nbsp; .-> embed;
+	chunk -.-> failed;
+	embed -.-> failed;
+	embed -. &nbsp;success&nbsp; .-> persist;
+	parse -. &nbsp;success&nbsp; .-> chunk;
+	parse -.-> failed;
+	persist -. &nbsp;success&nbsp; .-> __end__;
+	persist -.-> failed;
+	processing -. &nbsp;done&nbsp; .-> __end__;
+	processing -.-> failed;
+	processing -.-> parse;
+	failed --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc

@@ -38,6 +38,26 @@ export interface CourseAnalytics {
   published_exercises: CoursePublishedExerciseAnalytics[];
 }
 
+export interface KnowledgePointLearningProfile {
+  knowledge_point: string;
+  attempt_count: number;
+  correct_count: number;
+  mastery_rate: number | null;
+  error_rate: number | null;
+  recent_error_count: number;
+  last_review_at: string | null;
+  recent_error_patterns: string[];
+  priority: "high" | "medium" | "low" | "insufficient_data";
+}
+
+export interface StudentLearningProfile {
+  student_id: string;
+  course_id: string;
+  knowledge_points: KnowledgePointLearningProfile[];
+  snapshot_at: string;
+  snapshot_version: string;
+}
+
 export interface CreatedCourse extends Course {
   invite_code: string;
 }
@@ -80,6 +100,10 @@ export function getCourse(courseId: string): Promise<Course> {
 
 export function getCourseAnalytics(courseId: string): Promise<CourseAnalytics> {
   return apiFetch<CourseAnalytics>(`/courses/${courseId}/analytics`);
+}
+
+export function getStudentLearningProfile(courseId: string): Promise<StudentLearningProfile> {
+  return apiFetch<StudentLearningProfile>(`/courses/${courseId}/learning-profile`);
 }
 
 export function createCourse(

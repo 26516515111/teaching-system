@@ -17,6 +17,7 @@ with warnings.catch_warnings():
     )
     from langgraph.graph import END, START, StateGraph
 
+from teaching_learning.workflows.common.contracts.exercises import CourseContextLoader
 from teaching_learning.workflows.teacher.teacher_state import TeacherParentState
 
 
@@ -46,6 +47,7 @@ def route_search(state: TeacherParentState) -> Literal["search", "lesson_plan"]:
 
 def build_lesson_plan_graph(
     *,
+    context_loader: CourseContextLoader | None = None,
     understanding_graph: Any,
     research_graph: Any,
     lesson_plan_graph: Any,
@@ -53,11 +55,39 @@ def build_lesson_plan_graph(
 ) -> Any:
     """Compile lesson preparation without coupling it to exercise workflows."""
 
+    async def plan_agent(
+        state: TeacherParentState,
+    ) -> dict[str, object]:
+        # 输入教师选择的资料 ID，输出 understanding_graph 使用的课程片段；
+        # 未选择资料时保留用户填写的参考内容，下一跳仍为课程理解。
+        raw_material_ids = state.get("material_ids", [])
+        if not raw_material_ids:
+            return {}
+        if context_loader is None:
+            raise ValueError("lesson_context_loader_required")
+        chunks = await context_loader(
+            course_id=UUID(state["course_id"]),
+            material_ids=[UUID(item) for item in raw_material_ids],
+            knowledge_point_ids=[],
+        )
+        return {
+            "course_chunks": [
+                {
+                    "text": str(chunk.get("body", "")),
+                    "source": str(chunk.get("heading", "课程资料")),
+                }
+                for chunk in chunks
+                if str(chunk.get("body", "")).strip()
+            ]
+        }
+
     graph = StateGraph(TeacherParentState)
+    graph.add_node("plan_agent", plan_agent)
     graph.add_node("understanding_graph", understanding_graph)
     graph.add_node("research_graph", research_graph)
     graph.add_node("lesson_plan_graph", lesson_plan_graph)
-    graph.add_edge(START, "understanding_graph")
+    graph.add_edge(START, "plan_agent")
+    graph.add_edge("plan_agent", "understanding_graph")
     graph.add_conditional_edges(
         "understanding_graph",
         route_search,

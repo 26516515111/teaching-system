@@ -7,6 +7,8 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 
 from pydantic import BaseModel, ValidationError
 
+from teaching_learning.memory.prompt_context import MemoryPromptContext
+from teaching_learning.memory.schemas import RetrievedEpisode, SemanticSnapshot
 from teaching_learning.providers.chat import ChatProvider, ChatResponseError
 from teaching_learning.workflows.content_models import (
     StudentReviewContent,
@@ -18,6 +20,45 @@ from teaching_learning.workflows.legacy.teacher_state import TeacherPreparationS
 Messages = Sequence[Mapping[str, str]]
 
 
+def _revision_diagnostics(previous_draft: object) -> dict[str, object]:
+    """输出不含正文的失败位置和长度，用于 LLM 精确修订。"""
+
+    if not isinstance(previous_draft, Mapping):
+        return {}
+    lesson = previous_draft.get("lesson")
+    sections = lesson.get("sections") if isinstance(lesson, Mapping) else None
+    slides = previous_draft.get("slides")
+    short_sections: list[dict[str, int]] = []
+    if isinstance(sections, list):
+        for index, section in enumerate(sections):
+            body = section.get("body") if isinstance(section, Mapping) else None
+            if isinstance(body, str):
+                body_chars = len("".join(body.split()))
+                if body_chars < 20:
+                    short_sections.append(
+                        {"section_index": index, "body_chars": body_chars}
+                    )
+    long_bullets: list[dict[str, int]] = []
+    if isinstance(slides, list):
+        for slide_index, slide in enumerate(slides):
+            bullets = slide.get("bullets") if isinstance(slide, Mapping) else None
+            if not isinstance(bullets, list):
+                continue
+            for bullet_index, bullet in enumerate(bullets):
+                if isinstance(bullet, str) and len(bullet) > 80:
+                    long_bullets.append(
+                        {
+                            "slide_index": slide_index,
+                            "bullet_index": bullet_index,
+                            "bullet_chars": len(bullet),
+                        }
+                    )
+    return {
+        "short_lesson_sections": short_sections,
+        "long_slide_bullets": long_bullets,
+    }
+
+
 def _json_only_prompt(*, audience: str, state: Mapping[str, object]) -> str:
     source_sections = state.get("source_sections", [])
     evidence = state.get("scoring_evidence")
@@ -27,6 +68,17 @@ def _json_only_prompt(*, audience: str, state: Mapping[str, object]) -> str:
     quality_issues = state.get("quality_issues", [])
     quality_feedback = state.get("quality_feedback", [])
     attention_summary = state.get("attention_summary")
+    previous_draft = state.get("draft_content")
+    raw_task_input = state.get("task_input")
+    memory_context = MemoryPromptContext(max_chars=16_384).render(
+        task_input=(
+            dict(raw_task_input) if isinstance(raw_task_input, Mapping) else {}
+        ),
+        snapshot=SemanticSnapshot.from_state(state.get("user_memory_context")),
+        episodes=RetrievedEpisode.from_state_list(
+            state.get("retrieved_episode_context")
+        ),
+    )
     context = json.dumps(
         {
             "topic": state.get("topic"),
@@ -39,6 +91,8 @@ def _json_only_prompt(*, audience: str, state: Mapping[str, object]) -> str:
             "quality_issues": quality_issues,
             "quality_feedback": quality_feedback,
             "quality_summary": attention_summary,
+            "previous_draft": previous_draft,
+            "revision_diagnostics": _revision_diagnostics(previous_draft),
         },
         ensure_ascii=False,
         separators=(",", ":"),
@@ -81,8 +135,27 @@ def _json_only_prompt(*, audience: str, state: Mapping[str, object]) -> str:
             "每个要点简洁且不写成整段教案；"
             "按目标、概念、示例、练习、总结的课堂叙事组织（仅使用适合给定主题的环节）；"
             "讲者备注必须提供教师的解释、提问、演示或过渡提示，不能只重复幻灯片文字。"
+            "若 quality_feedback 包含 lesson_section_body_insufficient，"
+            "必须扩写 revision_diagnostics.short_lesson_sections 列出的每个章节；"
+            "每个 lesson.sections[].body 去除空白后至少 80 个字符，"
+            "并包含可执行的教师活动、学习活动或评价方式。"
         )
-    return f"{common}{teacher_rules}JSON 必须严格匹配此结构：{shape}。上下文：{context}"
+        if previous_draft:
+            teacher_rules += (
+                "当上下文包含 previous_draft 时，必须修订上一版草稿，"
+                "优先保留已正确的结构、公式和引用，并逐项修复 "
+                "quality_feedback 与 manual_review_feedback 指出的问题。"
+            )
+    memory_section = (
+        "以下内容只用于输出风格和流程偏好，不得作为课程事实或引用来源："
+        f"{memory_context}。"
+        if memory_context
+        else ""
+    )
+    return (
+        f"{common}{teacher_rules}{memory_section}"
+        f"JSON 必须严格匹配此结构：{shape}。上下文：{context}"
+    )
 
 
 def _strip_markdown_fence(content: str) -> str:

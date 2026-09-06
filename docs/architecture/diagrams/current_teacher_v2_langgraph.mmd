@@ -1,0 +1,63 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	validate_teacher_context(validate_teacher_context)
+	final_output(final_output)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> validate_teacher_context;
+	lesson_plan\3alesson_plan_graph\3a__end__ --> final_output;
+	teacher_exercise\3a__end__ --> final_output;
+	validate_teacher_context -.-> lesson_plan\3aload_material_context;
+	validate_teacher_context -.-> teacher_exercise\3aroute_source;
+	final_output --> __end__;
+	subgraph lesson_plan
+	lesson_plan\3aload_material_context(load_material_context)
+	lesson_plan\3aunderstanding_graph(understanding_graph)
+	lesson_plan\3aresearch_graph(research_graph)
+	lesson_plan\3aload_material_context --> lesson_plan\3aunderstanding_graph;
+	lesson_plan\3aresearch_graph --> lesson_plan\3alesson_plan_graph\3a__start__;
+	lesson_plan\3aunderstanding_graph -. &nbsp;lesson_plan&nbsp; .-> lesson_plan\3alesson_plan_graph\3a__start__;
+	lesson_plan\3aunderstanding_graph -. &nbsp;search&nbsp; .-> lesson_plan\3aresearch_graph;
+	subgraph lesson_plan_graph
+	lesson_plan\3alesson_plan_graph\3a__start__(<p>__start__</p>)
+	lesson_plan\3alesson_plan_graph\3agenerate(generate)
+	lesson_plan\3alesson_plan_graph\3aquality(quality)
+	lesson_plan\3alesson_plan_graph\3apersist(persist)
+	lesson_plan\3alesson_plan_graph\3aapproval(approval)
+	lesson_plan\3alesson_plan_graph\3aneeds_attention(needs_attention)
+	lesson_plan\3alesson_plan_graph\3a__end__(<p>__end__</p>)
+	lesson_plan\3alesson_plan_graph\3a__start__ --> lesson_plan\3alesson_plan_graph\3agenerate;
+	lesson_plan\3alesson_plan_graph\3aapproval -. &nbsp;approved&nbsp; .-> lesson_plan\3alesson_plan_graph\3a__end__;
+	lesson_plan\3alesson_plan_graph\3aapproval -.-> lesson_plan\3alesson_plan_graph\3agenerate;
+	lesson_plan\3alesson_plan_graph\3aapproval -.-> lesson_plan\3alesson_plan_graph\3aneeds_attention;
+	lesson_plan\3alesson_plan_graph\3agenerate --> lesson_plan\3alesson_plan_graph\3aquality;
+	lesson_plan\3alesson_plan_graph\3apersist --> lesson_plan\3alesson_plan_graph\3aapproval;
+	lesson_plan\3alesson_plan_graph\3aquality -.-> lesson_plan\3alesson_plan_graph\3agenerate;
+	lesson_plan\3alesson_plan_graph\3aquality -.-> lesson_plan\3alesson_plan_graph\3aneeds_attention;
+	lesson_plan\3alesson_plan_graph\3aquality -.-> lesson_plan\3alesson_plan_graph\3apersist;
+	lesson_plan\3alesson_plan_graph\3aneeds_attention --> lesson_plan\3alesson_plan_graph\3a__end__;
+	lesson_plan\3alesson_plan_graph\3aapproval -.-> lesson_plan\3alesson_plan_graph\3aapproval;
+	end
+	end
+	subgraph teacher_exercise
+	teacher_exercise\3aroute_source(route_source)
+	teacher_exercise\3astore_image_question(store_image_question)
+	teacher_exercise\3astore_text_question(store_text_question)
+	teacher_exercise\3aload_material_context(load_material_context)
+	teacher_exercise\3agenerate_material_questions(generate_material_questions)
+	teacher_exercise\3a__end__(<p>__end__</p>)
+	teacher_exercise\3aload_material_context --> teacher_exercise\3agenerate_material_questions;
+	teacher_exercise\3aroute_source -. &nbsp;course_material&nbsp; .-> teacher_exercise\3aload_material_context;
+	teacher_exercise\3aroute_source -. &nbsp;image&nbsp; .-> teacher_exercise\3astore_image_question;
+	teacher_exercise\3aroute_source -. &nbsp;text&nbsp; .-> teacher_exercise\3astore_text_question;
+	teacher_exercise\3agenerate_material_questions --> teacher_exercise\3a__end__;
+	teacher_exercise\3astore_image_question --> teacher_exercise\3a__end__;
+	teacher_exercise\3astore_text_question --> teacher_exercise\3a__end__;
+	end
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc

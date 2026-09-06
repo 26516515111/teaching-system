@@ -1,0 +1,63 @@
+{
+  "thresholds": {
+    "minimum_pass_rate": 1.0,
+    "maximum_p95_ms": 100.0
+  },
+  "student_review_cases": [
+    {
+      "id": "review-grounded",
+      "learning_goal": "复习向量基本概念",
+      "evidence": [
+        {
+          "evidence_id": "ev-1",
+          "heading": "向量定义",
+          "body": "向量同时具有大小和方向。"
+        },
+        {
+          "evidence_id": "ev-2",
+          "heading": "分量表示",
+          "body": "平面向量可以用有序数对表示。"
+        }
+      ],
+      "expected_section_count": 2
+    }
+  ],
+  "lesson_plan_cases": [
+    {
+      "id": "lesson-valid-5e",
+      "headings": ["Engage", "Explore", "Explain", "Elaborate", "Evaluate"],
+      "evidence_ids": ["ev-lesson-1"],
+      "citations": ["ev-lesson-1"],
+      "expected_valid": true
+    },
+    {
+      "id": "lesson-missing-evaluate",
+      "headings": ["Engage", "Explore", "Explain", "Elaborate"],
+      "evidence_ids": ["ev-lesson-1"],
+      "citations": ["ev-lesson-1"],
+      "expected_valid": false
+    }
+  ],
+  "question_cases": [
+    {
+      "id": "question-valid-medium",
+      "difficulty": "medium",
+      "question_types": ["objective"],
+      "question_count": 1,
+      "bloom_level": "Apply",
+      "authorized_evidence_ids": ["ev-q-1"],
+      "evidence_ids": ["ev-q-1"],
+      "expected_valid": true
+    },
+    {
+      "id": "question-invalid-evidence",
+      "difficulty": "medium",
+      "question_types": ["objective"],
+      "question_count": 1,
+      "bloom_level": "Apply",
+      "authorized_evidence_ids": ["ev-q-1"],
+      "evidence_ids": ["ev-not-authorized"],
+      "expected_valid": false
+    }
+  ]
+}

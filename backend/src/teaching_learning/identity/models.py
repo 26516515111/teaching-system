@@ -11,6 +11,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from teaching_learning.db import Base, UUIDTimestampMixin
 
+SYSTEM_TENANT_ID = UUID("00000000-0000-4000-8000-000000000001")
+
 
 class UserRole(StrEnum):
     """An immutable account role chosen during registration."""
@@ -24,6 +26,9 @@ class User(UUIDTimestampMixin, Base):
 
     __tablename__ = "users"
 
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid, nullable=False, default=lambda: SYSTEM_TENANT_ID, index=True
+    )
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
     username: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
     password_digest: Mapped[str] = mapped_column(String(255), nullable=False)

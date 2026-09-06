@@ -6,7 +6,11 @@ import { RouterProvider } from "react-router-dom";
 import { afterEach, vi } from "vitest";
 
 import type { User } from "../src/api/auth";
-import type { Course, CourseAnalytics, CourseDocument } from "../src/api/courses";
+import type {
+  Course,
+  CourseAnalytics,
+  CourseDocument,
+} from "../src/api/courses";
 import type { Task, TaskStatus } from "../src/api/tasks";
 import { createAppRouter } from "../src/app/router";
 import { createQueryClient } from "../src/app/queryClient";
@@ -24,12 +28,17 @@ interface RenderAppOptions {
   documents?: CourseDocument[];
   documentSnapshots?: CourseDocument[][];
   documentsStatus?: number;
+  lessonSuggestion?: { topic: string; reference_content: string };
   initialEntries?: string[];
   task?: Task;
   tasks?: Task[];
   taskStatus?: number;
+  memoryHistoryDisabled?: boolean;
   approval?: unknown;
+  publication?: unknown;
   attempt?: unknown;
+  taskDeletions?: unknown[];
+  deleteTaskStatus?: number;
 }
 
 export function task(
@@ -105,14 +114,23 @@ export function renderApp({
   documents = [],
   documentSnapshots,
   documentsStatus = 200,
+  lessonSuggestion = {
+    topic: "AI 建议主题",
+    reference_content: "AI 建议参考内容",
+  },
   initialEntries = ["/courses"],
   task: currentTask,
   tasks = currentTask ? [currentTask] : [],
   taskStatus = 200,
+  memoryHistoryDisabled = false,
   approval,
+  publication,
   attempt,
+  taskDeletions = [],
+  deleteTaskStatus = 200,
 }: RenderAppOptions = {}) {
   let currentDocuments = [...documents];
+  let currentTaskDeletions = [...taskDeletions];
   let documentListRequests = 0;
   const queryClient = createQueryClient();
   const fetchMock = vi.fn(
@@ -168,8 +186,32 @@ export function renderApp({
       if (url === "/api/tasks" && method === "POST") {
         return jsonResponse(currentTask ?? task("queued"), 202);
       }
+      if (url === "/api/tasks/lesson-plan-suggestion" && method === "POST") {
+        return jsonResponse(lessonSuggestion);
+      }
       if (url === "/api/tasks" && method === "GET") {
         return jsonResponse(tasks);
+      }
+      if (url.startsWith("/api/tasks/deletions?") && method === "GET") {
+        return jsonResponse(currentTaskDeletions);
+      }
+      if (
+        currentTask &&
+        url === `/api/tasks/${currentTask.id}` &&
+        method === "DELETE"
+      ) {
+        if (deleteTaskStatus !== 200) return problemResponse(deleteTaskStatus);
+        const deleted = {
+          task_id: currentTask.id,
+          course_id: currentTask.course_id,
+          task_type: currentTask.task_type,
+          topic: currentTask.input_snapshot?.topic ?? null,
+          prior_status: currentTask.status,
+          deleted_at: "2026-08-04T08:00:00Z",
+          deleted_by_id: user?.id ?? teacherUser().id,
+        };
+        currentTaskDeletions = [deleted, ...currentTaskDeletions];
+        return jsonResponse(deleted);
       }
       if (currentTask && url === `/api/tasks/${currentTask.id}`) {
         if (taskStatus !== 200) return problemResponse(taskStatus);
@@ -196,6 +238,22 @@ export function renderApp({
         method === "POST"
       ) {
         return jsonResponse(approval ?? {}, 202);
+      }
+      if (
+        currentTask &&
+        url === `/api/tasks/${currentTask.id}/publish` &&
+        method === "POST"
+      ) {
+        return jsonResponse(
+          publication ?? {
+            task_id: currentTask.id,
+            version_id: currentTask.version_id,
+            assigned_count: 1,
+            student_task_ids: ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
+            published_at: "2026-08-06T08:00:00Z",
+          },
+          201,
+        );
       }
       if (
         currentTask &&
@@ -250,6 +308,46 @@ export function renderApp({
         );
       }
       if (
+        currentTask &&
+        url === `/api/tasks/${currentTask.id}/history` &&
+        method === "GET"
+      ) {
+        return jsonResponse({ items: [] });
+      }
+      if (
+        currentTask &&
+        url === `/api/memory/tasks/${currentTask.id}/history` &&
+        method === "GET"
+      ) {
+        if (memoryHistoryDisabled) {
+          return jsonResponse({ detail: "agent_memory_disabled" }, 503);
+        }
+        return jsonResponse({ items: [] });
+      }
+      if (
+        currentTask &&
+        url === `/api/tasks/${currentTask.id}/feedback` &&
+        method === "POST"
+      ) {
+        return jsonResponse({
+          id: "feedback-1",
+          task_id: currentTask.id,
+          branch_id: "branch-1",
+          rating: JSON.parse(String(init?.body)).rating,
+          profile_update_status: "pending",
+          created_at: "2026-08-01T08:00:00Z",
+        }, 201);
+      }
+      if (url === "/api/memory/profile" && method === "GET") {
+        return jsonResponse({ revision: 1, labels: [], content_hash: "empty" });
+      }
+      if (url.startsWith("/api/memory/profile/") && method === "PATCH") {
+        return jsonResponse({});
+      }
+      if (url.startsWith("/api/memory/profile/") && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      if (
         course &&
         url === `/api/courses/${course.id}/analytics` &&
         method === "GET"
@@ -261,7 +359,6 @@ export function renderApp({
             completion_rate: 0,
             knowledge_points: [],
             students: [],
-            published_exercises: [],
           },
         );
       }

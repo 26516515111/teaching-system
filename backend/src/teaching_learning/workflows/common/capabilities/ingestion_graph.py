@@ -72,10 +72,10 @@ class IngestionDependencies:
     embedding_provider: EmbeddingProvider
     parser: Parser = parse_document
     chunker: Chunker = chunk_blocks
-    chunk_size: int = 1000
-    chunk_overlap: int = 150
+    chunk_size: int = 2400
+    chunk_overlap: int = 300
     max_parse_attempts: int = 3
-    max_extracted_characters: int = 2_000_000
+    max_extracted_characters: int = 8_000_000
     max_pages: int = 2_000
     max_blocks: int = 20_000
     max_chunks: int = 10_000
@@ -86,7 +86,7 @@ class IngestionDependencies:
     max_pdf_graph_depth: int = PDF_MAX_TEXT_GRAPH_DEPTH
     max_pdf_graph_objects: int = PDF_MAX_TEXT_GRAPH_OBJECTS
     parser_version: str = "structured-v1"
-    chunker_version: str = "character-v1"
+    chunker_version: str = "semantic-boundary-v2"
 
     def __post_init__(self) -> None:
         if not 1 <= self.max_parse_attempts <= 3:

@@ -11,9 +11,12 @@ export function VersionPreview({ version }: { version: ContentVersion }) {
 export function ContentPreview({
   content,
   label,
+  showSlides = true,
 }: {
   content: RoleContent;
   label: string;
+  /** 草稿预览隐藏 PPT；审批/最终版本默认展示完整内容。 */
+  showSlides?: boolean;
 }) {
   const sections =
     content.audience === "student" ? content.sections : content.lesson.sections;
@@ -39,31 +42,49 @@ export function ContentPreview({
       ))}
       {content.audience === "teacher" && (
         <>
-          <section>
-            <h3>幻灯片</h3>
-            {content.slides.map((slide, index) => (
-              <article className="slide-preview" key={`${slide.title}-${index}`}>
-                <h4>{slide.title}</h4>
-                <small>对应章节：{slide.lesson_section}</small>
-                <ul>
-                  {slide.bullets.map((bullet) => <li key={bullet}>{bullet}</li>)}
-                </ul>
-                <p>讲者备注：{slide.speaker_notes}</p>
-              </article>
-            ))}
-          </section>
-          <section aria-labelledby="citations-title">
-            <h3 id="citations-title">引用</h3>
-            <ul>
-              {content.citations.map((citation) => (
-                <li key={citation.id}>
-                  {citation.source} · {citation.locator}
-                </li>
+          {showSlides && (
+            <section>
+              <h3>幻灯片</h3>
+              {content.slides.map((slide, index) => (
+                <article
+                  className="slide-preview"
+                  key={`${slide.title}-${index}`}
+                >
+                  <h4>{slide.title}</h4>
+                  <small>对应章节：{slide.lesson_section}</small>
+                  <ul>
+                    {slide.bullets.map((bullet) => (
+                      <li key={bullet}>{bullet}</li>
+                    ))}
+                  </ul>
+                  <p>讲者备注：{slide.speaker_notes}</p>
+                </article>
               ))}
-            </ul>
-          </section>
+            </section>
+          )}
         </>
       )}
+      <SourceCitations content={content} />
     </div>
+  );
+}
+
+function SourceCitations({ content }: { content: RoleContent }) {
+  const citations = content.audience === "teacher" ? content.citations : [];
+  return (
+    <section aria-labelledby="citations-title">
+      <h3 id="citations-title">引用与来源</h3>
+      {citations.length > 0 ? (
+        <ul>
+          {citations.map((citation) => (
+            <li key={citation.id}>
+              {citation.source} · {citation.locator}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">未提供引用来源。</p>
+      )}
+    </section>
   );
 }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
+from teaching_learning.config import get_settings
 from teaching_learning.db import get_sessionmaker
 from teaching_learning.knowledge.models import Document, DocumentState
 from teaching_learning.providers.embeddings import EmbeddingProvider
@@ -24,6 +25,7 @@ async def process_pending_documents(
 
     # 输入基础设施 adapter 和批量上限；输出处理数量；下一跳由 Celery 周期调度。
     processed = 0
+    settings = get_settings()
     async with get_sessionmaker()() as session:
         document_ids = list(
             await session.scalars(
@@ -40,6 +42,11 @@ async def process_pending_documents(
                     session=session,
                     storage=storage,
                     embedding_provider=embedding_provider,
+                    chunk_size=settings.ingestion_chunk_size,
+                    chunk_overlap=settings.ingestion_chunk_overlap,
+                    max_extracted_characters=(
+                        settings.ingestion_max_extracted_characters
+                    ),
                 )
             ).ainvoke({"document_id": document_id})
             processed += 1

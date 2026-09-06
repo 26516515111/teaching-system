@@ -42,8 +42,8 @@
 
   /* 字体 */
   --font-sans:
-    system-ui, -apple-system, "Segoe UI", "PingFang SC",
-    "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
+    system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI",
+    "Noto Sans CJK SC", sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", monospace;
 
   /* 字号：模块化比例 + 流体标题 */
@@ -74,12 +74,8 @@
 
   /* 阴影：低存在感，服务层级而非装饰 */
   --shadow-sm: 0 1px 2px rgb(24 43 38 / 6%);
-  --shadow-md:
-    0 1px 2px rgb(24 43 38 / 5%),
-    0 4px 12px rgb(24 43 38 / 7%);
-  --shadow-lg:
-    0 2px 6px rgb(24 43 38 / 6%),
-    0 16px 40px rgb(24 43 38 / 12%);
+  --shadow-md: 0 1px 2px rgb(24 43 38 / 5%), 0 4px 12px rgb(24 43 38 / 7%);
+  --shadow-lg: 0 2px 6px rgb(24 43 38 / 6%), 0 16px 40px rgb(24 43 38 / 12%);
 
   /* 动效：只动画 transform / opacity */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -370,7 +366,8 @@ p[role="status"]::before {
   justify-content: space-between;
   gap: var(--space-4);
   min-height: 4.5rem;
-  margin: 0 calc(-1 * clamp(var(--space-4), 3vw, var(--space-10))) var(--space-8);
+  margin: 0 calc(-1 * clamp(var(--space-4), 3vw, var(--space-10)))
+    var(--space-8);
   padding: 0 clamp(var(--space-4), 3vw, var(--space-10));
   border-bottom: 1px solid var(--line);
   background: color-mix(in oklab, var(--bg) 88%, transparent);
@@ -830,6 +827,27 @@ p[role="status"]::before {
   padding-left: 0;
   list-style: none;
 }
+
+.workflow-step-notice dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0 0;
+}
+
+.workflow-step-notice dl div {
+  display: grid;
+  gap: 4px;
+}
+
+.workflow-step-notice dt {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.workflow-step-notice dd {
+  margin: 0;
+}
 .workflow-timeline li {
   position: relative;
   display: flex;
@@ -967,6 +985,63 @@ p[role="status"]::before {
 .exercise-form > button {
   justify-self: start;
 }
+
+.material-selector > label {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.selected-materials,
+.exercise-result-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.selected-materials li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.selected-materials span,
+.selected-materials small {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.selected-materials small {
+  color: var(--text-secondary);
+}
+
+.selected-materials button {
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  flex: 0 0 auto;
+}
+
+.ai-suggestion-button {
+  justify-self: start;
+}
+
+.exercise-result-list > li {
+  padding: 0.9rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.exercise-result-list > li:last-child {
+  border-bottom: 0;
+}
+
+.exercise-result-list p {
+  margin: 0.35rem 0;
+  color: var(--text-secondary);
+}
 .approval-form > label {
   display: grid;
   gap: var(--space-2);
@@ -1028,7 +1103,10 @@ dialog button[type="button"]:not(.approval-approve):not(.approval-reject) {
   color: var(--text);
 }
 .action-row button:first-child:not(:disabled):hover,
-dialog button[type="button"]:not(.approval-approve):not(.approval-reject):not(:disabled):hover {
+dialog
+  button[type="button"]:not(.approval-approve):not(.approval-reject):not(
+    :disabled
+  ):hover {
   border-color: var(--text-secondary);
   background: var(--surface-subtle);
   box-shadow: none;

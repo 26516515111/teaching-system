@@ -19,6 +19,11 @@ class TeacherParentState(TypedDict, total=False):
     mode: TeacherMode
     authenticated_profile: dict[str, JsonValue]
     task_input: dict[str, JsonValue]
+    branch_id: str
+    user_memory_context: dict[str, JsonValue]
+    retrieved_guidance: list[dict[str, JsonValue]]
+    retrieved_episode_context: list[dict[str, JsonValue]]
+    memory_snapshot_meta: dict[str, JsonValue]
     visited_nodes: Annotated[list[str], operator.add]
     final_output: dict[str, JsonValue]
     task_id: str
@@ -60,6 +65,15 @@ class TeacherParentState(TypedDict, total=False):
     question_text: str | None
     teacher_answer: str | None
     material_ids: list[str]
+    plan_prompt: str
+    knowledge_scope: dict[str, JsonValue]
+    generation_options: dict[str, JsonValue]
+    session_seed: dict[str, JsonValue]
+    selected_document_ids: list[str]
+    question_types: list[str]
+    difficulty: str
+    question_count: int
     retrieved_chunks: list[JsonValue]
     questions: list[JsonValue]
     student_delivery_mode: str
+    waiting_reason: str

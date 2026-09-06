@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -13,6 +14,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.fakes import FakeEmbeddingProvider
 
 from teaching_learning.courses.models import Course
 from teaching_learning.identity.models import User, UserRole
@@ -25,10 +27,17 @@ from teaching_learning.workflows.common.capabilities.ingestion_graph import (
     build_ingestion_graph,
     persist_node,
 )
-from tests.fakes import FakeEmbeddingProvider
 
 
 def test_import_suppresses_only_upstream_serializer_default_warning() -> None:
+    environment = os.environ.copy()
+    source_root = str(Path(__file__).resolve().parents[3] / "src")
+    existing_pythonpath = environment.get("PYTHONPATH")
+    environment["PYTHONPATH"] = (
+        source_root
+        if not existing_pythonpath
+        else os.pathsep.join((source_root, existing_pythonpath))
+    )
     result = subprocess.run(
         [
             sys.executable,
@@ -40,6 +49,7 @@ def test_import_suppresses_only_upstream_serializer_default_warning() -> None:
         check=True,
         capture_output=True,
         text=True,
+        env=environment,
     )
 
     assert "default value of `allowed_objects`" not in result.stderr

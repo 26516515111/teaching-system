@@ -9,6 +9,7 @@ import {
   Library,
   LineChart,
   LogOut,
+  UserRound,
 } from "lucide-react";
 import { useEffect } from "react";
 import { Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
@@ -21,7 +22,10 @@ import "./AppShell.css";
 import { ContextPanel } from "./ContextPanel";
 import { clearUserScopedQueries } from "./queryClient";
 import { isAndroidApp } from "../platform/mobile";
-import { isActionable } from "../features/tasks/taskMeta";
+import {
+  isActionable,
+  requiresContentApproval,
+} from "../features/tasks/taskMeta";
 
 export interface AppOutletContext {
   user: User;
@@ -74,6 +78,12 @@ export function AppShell({ user }: { user: User }) {
   const actionable = (tasks.data ?? []).filter((task) =>
     isActionable(task, user.role),
   ).length;
+  const approvals = (tasks.data ?? []).filter(
+    (task) =>
+      task.owner_id === user.id &&
+      task.owner_role === user.role &&
+      requiresContentApproval(task),
+  ).length;
 
   const teacherLinks = [
     {
@@ -85,7 +95,7 @@ export function AppShell({ user }: { user: User }) {
       to: "/approvals",
       title: "审批",
       icon: <ClipboardCheck size={16} aria-hidden="true" />,
-      badge: actionable,
+      badge: approvals,
     },
     {
       to: "/analytics",
@@ -107,6 +117,11 @@ export function AppShell({ user }: { user: User }) {
       title: "历史",
       icon: <History size={16} aria-hidden="true" />,
     },
+    {
+      to: "/memory/profile",
+      title: "偏好记忆",
+      icon: <UserRound size={16} aria-hidden="true" />,
+    },
   ];
   const studentLinks = [
     {
@@ -119,6 +134,12 @@ export function AppShell({ user }: { user: User }) {
       title: "任务",
       icon: <ClipboardList size={16} aria-hidden="true" />,
       badge: actionable,
+    },
+    {
+      to: "/approvals",
+      title: "审批",
+      icon: <ClipboardCheck size={16} aria-hidden="true" />,
+      badge: approvals,
     },
     {
       to: "/me/analytics",
@@ -134,6 +155,11 @@ export function AppShell({ user }: { user: User }) {
       to: "/history",
       title: "历史",
       icon: <History size={16} aria-hidden="true" />,
+    },
+    {
+      to: "/memory/profile",
+      title: "偏好记忆",
+      icon: <UserRound size={16} aria-hidden="true" />,
     },
   ];
   const links = user.role === "teacher" ? teacherLinks : studentLinks;

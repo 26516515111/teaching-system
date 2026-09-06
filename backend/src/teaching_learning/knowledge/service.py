@@ -22,6 +22,7 @@ from teaching_learning.knowledge.document_formats import (
     SUPPORTED_DOCUMENT_TYPES,
 )
 from teaching_learning.knowledge.models import Document, DocumentState
+from teaching_learning.providers.embeddings import EmbeddingProvider
 from teaching_learning.providers.storage import ObjectStorage
 
 ALLOWED_DOCUMENT_TYPES = SUPPORTED_DOCUMENT_TYPES
@@ -54,6 +55,10 @@ class UploadValidationError(ValueError):
 
 class DocumentNotFoundError(LookupError):
     """Raised when a document does not exist in the requested course."""
+
+
+class IngestionUnavailableError(RuntimeError):
+    """Raised when embedding/provider infrastructure cannot finish ingestion."""
 
 
 def validate_upload(
@@ -245,6 +250,46 @@ async def create_document(
         if object_existed is False:
             await _delete_unreferenced_object(session, storage_key, storage)
         raise
+    return document
+
+
+async def ingest_document_sync(
+    session: AsyncSession,
+    document: Document,
+    *,
+    storage: ObjectStorage,
+    embedding_provider: EmbeddingProvider,
+) -> Document:
+    """Run the canonical ingestion graph before an upload response is returned."""
+
+    from teaching_learning.config import get_settings
+    from teaching_learning.workflows.common.capabilities.ingestion_graph import (
+        IngestionDependencies,
+        build_ingestion_graph,
+    )
+
+    settings = get_settings()
+    result = await build_ingestion_graph(
+        IngestionDependencies(
+            session=session,
+            storage=storage,
+            embedding_provider=embedding_provider,
+            chunk_size=settings.ingestion_chunk_size,
+            chunk_overlap=settings.ingestion_chunk_overlap,
+            max_extracted_characters=settings.ingestion_max_extracted_characters,
+        )
+    ).ainvoke({"document_id": document.id})
+    await session.refresh(document)
+    if (
+        document.state is not DocumentState.READY
+        or result.get("status") is not DocumentState.READY
+    ):
+        error = str(
+            document.error_summary or result.get("error_summary") or "ingestion_failed"
+        )
+        if error.startswith("embedding_failed"):
+            raise IngestionUnavailableError(error)
+        raise UploadValidationError(error)
     return document
 
 

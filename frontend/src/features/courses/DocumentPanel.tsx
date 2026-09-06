@@ -6,6 +6,7 @@ import {
   deleteDocument,
   listDocuments,
   uploadDocument,
+  type CourseDocument,
   type DocumentState,
 } from "../../api/courses";
 import { Problem } from "../auth/LoginPage";
@@ -32,7 +33,12 @@ export function DocumentPanel({
   });
   const upload = useMutation({
     mutationFn: (file: File) => uploadDocument(courseId, file),
-    onSuccess: () => client.invalidateQueries({ queryKey }),
+    onSuccess: (document) => {
+      client.setQueryData<CourseDocument[]>(queryKey, (current = []) => [
+        ...current.filter((item) => item.id !== document.id),
+        document,
+      ]);
+    },
   });
   const remove = useMutation({
     mutationFn: (documentId: string) => deleteDocument(courseId, documentId),
@@ -53,7 +59,7 @@ export function DocumentPanel({
           <label className="document-upload">
             <span className="icon-label" title="上传课程资料">
               <Upload size={16} aria-hidden="true" />
-              上传课程资料
+              {upload.isPending ? "正在解析并入库" : "上传课程资料"}
             </span>{" "}
             <input
               className="document-file-input"

@@ -72,6 +72,13 @@ def _new_refresh_token(
 async def register_user(session: AsyncSession, request: RegistrationRequest) -> User:
     """Create a role-bound account with a normalized unique identity."""
 
+    from teaching_learning.identity.email_verification import verify_verification_code
+
+    if await session.scalar(select(User.id).where(User.email == request.email)) is not None:
+        raise IdentityConflictError("email is already registered")
+    if not await verify_verification_code(request.email, request.verification_code):
+        raise InvalidCredentialsError("invalid or expired verification code")
+
     user = User(
         email=request.email,
         username=request.username,

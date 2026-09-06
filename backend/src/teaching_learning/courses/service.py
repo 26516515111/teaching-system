@@ -369,22 +369,21 @@ async def get_course_analytics(
         )
     )
 
-    published_tasks = [
-        task
-        for task in list(
-            await session.scalars(
-                select(Task).where(
-                    Task.course_id == course.id,
-                    Task.owner_role == UserRole.TEACHER,
-                    Task.task_type == "teacher_exercise",
-                    Task.deleted_at.is_(None),
-                )
-            )
+    published_tasks: list[Task] = []
+    for task in await session.scalars(
+        select(Task).where(
+            Task.course_id == course.id,
+            Task.owner_role == UserRole.TEACHER,
+            Task.task_type == "teacher_exercise",
+            Task.deleted_at.is_(None),
         )
-        if isinstance(task.input_snapshot, dict)
-        and isinstance(task.input_snapshot.get("published_at"), str)
-        and task.input_snapshot["published_at"].strip()
-    ]
+    ):
+        snapshot = task.input_snapshot
+        published_at = (
+            snapshot.get("published_at") if isinstance(snapshot, dict) else None
+        )
+        if isinstance(published_at, str) and published_at.strip():
+            published_tasks.append(task)
     published_exercises: list[CoursePublishedExerciseAnalytics] = []
     if published_tasks:
         published_task_ids = {task.id for task in published_tasks}
@@ -401,17 +400,16 @@ async def get_course_analytics(
         for exercise in published_exercise_rows:
             source_exercise_ids_by_task[exercise.task_id].add(exercise.id)
 
-        student_homework_tasks = [
-            task
-            for task in task_rows
-            if task.task_type == "teacher_homework"
-            and isinstance(task.input_snapshot, dict)
-            and isinstance(task.input_snapshot.get("homework_id"), str)
-        ]
         source_by_student_task: dict[UUID, UUID] = {}
-        for task in student_homework_tasks:
+        for task in task_rows:
+            snapshot = task.input_snapshot
+            homework_id = (
+                snapshot.get("homework_id") if isinstance(snapshot, dict) else None
+            )
+            if task.task_type != "teacher_homework" or not isinstance(homework_id, str):
+                continue
             try:
-                source_id = UUID(task.input_snapshot["homework_id"])
+                source_id = UUID(homework_id)
             except ValueError:
                 continue
             if source_id in published_task_ids:
@@ -460,9 +458,7 @@ async def get_course_analytics(
             )
 
         for exercise in published_exercise_rows:
-            correct_count, response_count = exercise_totals.get(
-                exercise.id, (0, 0)
-            )
+            correct_count, response_count = exercise_totals.get(exercise.id, (0, 0))
             published_exercises.append(
                 CoursePublishedExerciseAnalytics(
                     exercise_id=exercise.id,

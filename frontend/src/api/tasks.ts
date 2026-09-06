@@ -26,6 +26,19 @@ export type WaitingReason =
   | "teacher_confirmation_required"
   | "wrong_book_selection_required";
 export type ArtifactFormat = "markdown" | "pdf" | "docx";
+export type KnowledgeScope = {
+  mode: "all_documents" | "selected_documents";
+  selected_document_ids?: string[];
+};
+export type GenerationOptions = {
+  length: "concise" | "standard" | "detailed";
+  style: "lecture" | "interactive" | "inquiry" | "project_based";
+};
+export type TaskCreateInput = Record<string, unknown> & {
+  plan_prompt?: string;
+  knowledge_scope?: KnowledgeScope;
+  generation_options?: GenerationOptions;
+};
 
 export interface Exercise {
   id: string;
@@ -161,11 +174,68 @@ export interface WrongBookSelection {
   status: "pending" | "published";
   created_at: string;
 }
+export interface TaskDeletion {
+  task_id: string;
+  course_id: string | null;
+  task_type: TaskType | null;
+  topic: string | null;
+  prior_status: TaskStatus;
+  deleted_at: string;
+  deleted_by_id: string;
+}
+
+export interface LessonPlanSuggestion {
+  topic: string;
+  reference_content: string;
+}
+
+export interface ExercisePublication {
+  task_id: string;
+  version_id: string;
+  assigned_count: number;
+  student_task_ids: string[];
+  published_at: string;
+}
+
+export interface TaskFeedback {
+  id: string;
+  task_id: string;
+  branch_id: string;
+  rating: "positive" | "negative";
+  profile_update_status: "not_requested" | "pending" | "applied" | "noop" | "failed";
+  created_at: string;
+}
+
+export interface CheckpointReviewItem {
+  checkpoint_id: string;
+  created_at: string;
+  node?: string;
+  state_changes: Array<{ field: string; before?: unknown; after?: unknown }>;
+  messages_added: Array<Record<string, unknown>>;
+  restorable: boolean;
+  non_restorable_reason?: string;
+}
+
+export interface CheckpointReviewPage { items: CheckpointReviewItem[] }
+
+export interface UserProfileView {
+  revision: number;
+  labels: Array<{
+    semantic_key: string;
+    value: string;
+    origin: "user_explicit" | "inferred";
+    status: "active" | "disabled";
+    pinned: boolean;
+    preference_weight: number;
+    last_confirmed_at?: string | null;
+  }>;
+  content_hash: string;
+}
 
 export function createTask(
   courseId: string,
   taskType: TaskType,
-  input: Record<string, unknown>,
+  input: TaskCreateInput,
 ) {
   return apiFetch<Task>("/tasks", {
     method: "POST",
@@ -178,8 +248,70 @@ export function getTask(taskId: string) {
 export function listTasks() {
   return apiFetch<Task[]>("/tasks");
 }
+export function deleteTask(taskId: string) {
+  return apiFetch<TaskDeletion>(`/tasks/${taskId}`, { method: "DELETE" });
+}
+export function listTaskDeletions(courseId: string) {
+  return apiFetch<TaskDeletion[]>(
+    `/tasks/deletions?course_id=${encodeURIComponent(courseId)}`,
+  );
+}
 export function getApproval(taskId: string) {
   return apiFetch<ApprovalView>(`/tasks/${taskId}/approval`);
+}
+export function submitTaskFeedback(
+  taskId: string,
+  rating: "positive" | "negative",
+  idempotencyKey: string,
+) {
+  return apiFetch<TaskFeedback>(`/tasks/${taskId}/feedback`, {
+    method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify({ rating }),
+  });
+}
+export function getTaskHistory(taskId: string) {
+  return apiFetch<CheckpointReviewPage>(`/memory/tasks/${taskId}/history`);
+}
+export function requestRollback(
+  taskId: string,
+  request: { checkpoint_id: string; mode: "replay" | "patch"; input_patch: Record<string, unknown>; reason: string },
+  idempotencyKey: string,
+) {
+  return apiFetch(`/memory/tasks/${taskId}/rollbacks`, {
+    method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify(request),
+  });
+}
+
+export function getMemoryProfile() {
+  return apiFetch<UserProfileView>("/memory/profile");
+}
+
+export function updateMemoryProfile(
+  semanticKey: string,
+  edit: { value: string; enabled: boolean; pinned: boolean },
+) {
+  return apiFetch(`/memory/profile/${encodeURIComponent(semanticKey)}`, {
+    method: "PATCH",
+    body: JSON.stringify(edit),
+  });
+}
+
+export function deleteMemoryProfile(semanticKey: string) {
+  return apiFetch(`/memory/profile/${encodeURIComponent(semanticKey)}`, {
+    method: "DELETE",
+  });
+}
+export function publishTeacherExercise(
+  taskId: string,
+  idempotencyKey: string,
+) {
+  return apiFetch<ExercisePublication>(`/tasks/${taskId}/publish`, {
+    method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
+  });
 }
 export function submitAttempt(
   taskId: string,
@@ -222,24 +354,37 @@ export function resumeTask(
   });
 }
 
+export function suggestLessonPlan(
+  courseId: string,
+  materialIds: string[],
+  topic: string,
+  referenceContent: string,
+) {
+  return apiFetch<LessonPlanSuggestion>("/tasks/lesson-plan-suggestion", {
+    method: "POST",
+    body: JSON.stringify({
+      course_id: courseId,
+      material_ids: materialIds,
+      topic,
+      reference_content: referenceContent,
+    }),
+  });
+}
+
 export function submitWrongBookSelection(
   taskId: string,
   selection: "all" | "partial" | "none",
   selectedIds: string[],
   idempotencyKey: string,
 ) {
-  return apiFetch<WrongBookSelection>(
-    `/tasks/${taskId}/wrong-book-selection`,
-    {
-      method: "POST",
-      headers: { "Idempotency-Key": idempotencyKey },
-      body: JSON.stringify({
-        selection,
-        selected_wrong_question_ids:
-          selection === "partial" ? selectedIds : [],
-      }),
-    },
-  );
+  return apiFetch<WrongBookSelection>(`/tasks/${taskId}/wrong-book-selection`, {
+    method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify({
+      selection,
+      selected_wrong_question_ids: selection === "partial" ? selectedIds : [],
+    }),
+  });
 }
 
 export function newIdempotencyKey(): string {

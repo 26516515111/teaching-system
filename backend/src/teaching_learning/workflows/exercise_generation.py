@@ -6,7 +6,7 @@ import json
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from teaching_learning.db import get_sessionmaker
@@ -14,13 +14,12 @@ from teaching_learning.knowledge.models import Document, DocumentChunk, Document
 from teaching_learning.providers.chat import ChatProvider, ChatResponseError
 from teaching_learning.providers.embeddings import EmbeddingProvider
 from teaching_learning.workflows.common.contracts.exercises import ExerciseDraft
-
-
-class GeneratedExerciseSet(BaseModel):
-    """限制 Provider 只能返回经过业务校验的题目数组。"""
-
-    model_config = ConfigDict(extra="forbid")
-    questions: list[ExerciseDraft] = Field(min_length=1, max_length=100)
+from teaching_learning.workflows.teacher.question_agent import (
+    QUESTION_OUTPUT_EXAMPLE,
+    QUESTION_OUTPUT_PARSER,
+    QUESTION_PROMPT,
+    GeneratedExerciseSet,
+)
 
 
 class SqlCourseContextLoader:
@@ -50,12 +49,14 @@ class SqlCourseContextLoader:
                 statement = statement.where(Document.id.in_(material_ids)).order_by(
                     Document.id, DocumentChunk.ordinal
                 )
-            else:
+            elif knowledge_point_ids:
                 query_text = " ".join(str(item) for item in knowledge_point_ids)
                 vector = (await self._embedding_provider.embed([query_text]))[0]
                 statement = statement.order_by(
                     DocumentChunk.embedding.cosine_distance(vector)
                 )
+            else:
+                statement = statement.order_by(Document.id, DocumentChunk.ordinal)
             rows = (await session.execute(statement.limit(20))).all()
         if not rows:
             raise ValueError("exercise_context_not_found")
@@ -83,25 +84,27 @@ class ChatExerciseGenerator:
         question_types: list[str],
         difficulty: str,
         question_count: int,
+        memory_context: str = "",
     ) -> list[ExerciseDraft]:
         # 输入可信课程片段和出题参数；输出严格可评分题目；下一跳持久化题目集。
-        prompt = json.dumps(
-            {
-                "instruction": (
-                    "仅依据 context 生成题目。返回 JSON 对象 {questions:[...]}。"
-                    "objective 必须有 options 且 standard_answer 是其中一项；"
-                    "subjective 必须有 rubric。不要输出 Markdown。"
-                ),
-                "question_count": question_count,
-                "question_types": question_types or ["objective", "subjective"],
-                "difficulty": difficulty,
-                "context": context_chunks,
-            },
-            ensure_ascii=False,
+        output_schema = GeneratedExerciseSet.model_json_schema()
+        output_schema_json = json.dumps(
+            output_schema, ensure_ascii=False, separators=(",", ":")
         )
         messages = [
-            {"role": "system", "content": "你是严格遵循 JSON Schema 的课程出题器。"},
-            {"role": "user", "content": prompt},
+            {"role": message.type, "content": str(message.content)}
+            for message in QUESTION_PROMPT.format_messages(
+                question_requirement="生成学生自主练习",
+                question_types=question_types or ["objective", "subjective"],
+                question_count=question_count,
+                difficulty_requirement=difficulty,
+                bloom_targets="按题型选择合法 RBT 层级",
+                retrieval_scope="当前课程授权范围",
+                selected_documents=context_chunks,
+                revision_feedback=memory_context,
+                format_instructions=QUESTION_OUTPUT_PARSER.get_format_instructions(),
+                output_example=QUESTION_OUTPUT_EXAMPLE,
+            )
         ]
         raw = await self._provider.ainvoke(messages)
         for attempt in range(2):
@@ -120,9 +123,14 @@ class ChatExerciseGenerator:
                         {
                             "role": "user",
                             "content": (
-                                "返回内容不符合协议。修复为恰好 "
-                                f"{question_count} 道题的"
-                                "合法 JSON，不要解释。"
+                                "返回内容不符合协议。只返回恰好 "
+                                f"{question_count} 道题的合法 JSON，"
+                                "不要解释或使用 Markdown。"
+                                "客观题 standard_answer 必须逐字等于 options 中的完整"
+                                "字符串，"
+                                "不能只返回 A/B/C/D；主观题必须提供 rubric。"
+                                "字段名称和类型必须完全匹配以下 JSON Schema：\n"
+                                f"{output_schema_json}"
                             ),
                         },
                     ]
@@ -140,8 +148,9 @@ class DeterministicExerciseGenerator:
         question_types: list[str],
         difficulty: str,
         question_count: int,
+        memory_context: str = "",
     ) -> list[ExerciseDraft]:
-        del difficulty
+        del difficulty, memory_context
         if not context_chunks:
             raise ValueError("exercise_context_not_found")
         kinds = [item for item in question_types if item in {"objective", "subjective"}]

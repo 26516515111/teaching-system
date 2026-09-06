@@ -13,7 +13,7 @@ import teaching_learning.tasks.router as task_router
 from teaching_learning.courses.models import MembershipStatus
 from teaching_learning.identity.service import SessionTokens
 from teaching_learning.knowledge.models import DocumentState
-from teaching_learning.tasks.schemas import TaskCreateRequest
+from teaching_learning.tasks.schemas import TaskCreateRequest, TaskDeletionResponse
 
 
 class _FakeResponse:
@@ -81,6 +81,55 @@ async def test_task_creation_emits_safe_correlated_audit_event(
             "actor_id": actor_id,
             "task_id": task_id,
             "request_id": "audit-request-17",
+        }
+    ]
+
+
+async def test_task_deletion_emits_correlated_audit_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor_id = uuid4()
+    task_id = uuid4()
+    course_id = uuid4()
+    seen: list[dict[str, object]] = []
+    deleted = TaskDeletionResponse(
+        task_id=task_id,
+        course_id=course_id,
+        task_type="teacher_prep",
+        topic="Vectors",
+        prior_status="completed",
+        deleted_at=datetime.now(UTC),
+        deleted_by_id=actor_id,
+    )
+    monkeypatch.setattr(
+        task_router,
+        "delete_owned_preparation_task",
+        lambda *args, **kwargs: _async(deleted),
+    )
+    monkeypatch.setattr(
+        task_router, "emit_audit_event", lambda **event: seen.append(event)
+    )
+    monkeypatch.setattr(task_router, "get_request_id", lambda: "delete-request-1")
+
+    result = await task_router.delete_task_route(
+        task_id,
+        SimpleNamespace(),
+        SimpleNamespace(id=actor_id),
+        "csrf",
+    )
+
+    assert result == deleted
+    assert seen == [
+        {
+            "action": "task.delete",
+            "outcome": "success",
+            "actor_id": actor_id,
+            "task_id": task_id,
+            "request_id": "delete-request-1",
+            "details": {
+                "course_id": str(course_id),
+                "prior_status": "completed",
+            },
         }
     ]
 

@@ -9,6 +9,7 @@ from typing import TypedDict
 
 from sqlalchemy import select
 
+import teaching_learning.memory.models  # noqa: F401
 from teaching_learning.approvals.models import ContentVersion  # noqa: F401
 from teaching_learning.config import get_settings
 from teaching_learning.courses.models import (
@@ -41,6 +42,11 @@ class SeedCredentials(TypedDict):
     teacher: AccountCredential
     student: AccountCredential
     invite_code: str
+
+
+class SeedResult(SeedCredentials):
+    course_id: str
+    document_id: str
 
 
 def seed_credentials() -> SeedCredentials:
@@ -83,7 +89,7 @@ async def _user(*, username: str, role: UserRole) -> User:
         return user
 
 
-async def seed() -> dict[str, object]:
+async def seed() -> SeedResult:
     settings = get_settings()
     if settings.app_environment == "production":
         raise RuntimeError("seed_is_disabled_in_production")
@@ -180,7 +186,16 @@ async def seed() -> dict[str, object]:
 
 
 def main() -> None:
-    print(json.dumps(asyncio.run(seed()), ensure_ascii=False, sort_keys=True))
+    result = asyncio.run(seed())
+    # 启动日志只输出演示数据标识，密码仅由显式的本地配置提供。
+    safe_result = {
+        "course_id": result["course_id"],
+        "document_id": result["document_id"],
+        "invite_code": result["invite_code"],
+        "teacher_username": result["teacher"]["username"],
+        "student_username": result["student"]["username"],
+    }
+    print(json.dumps(safe_result, ensure_ascii=False, sort_keys=True))
 
 
 if __name__ == "__main__":

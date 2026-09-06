@@ -99,6 +99,7 @@ async def create_content_version(
     content_type: ContentType,
     content: dict[str, object] | BaseModel,
     parent_version_id: UUID | None = None,
+    audit_metadata: dict[str, object] | None = None,
 ) -> ContentVersion:
     """Allocate a task-local version number and atomically make it current."""
 
@@ -136,6 +137,7 @@ async def create_content_version(
             version_number=(latest or 0) + 1,
             content_type=content_type,
             content=normalized,
+            audit_metadata=dict(audit_metadata or {}),
             parent_version_id=parent_version_id,
         )
         session.add(version)
@@ -186,6 +188,7 @@ async def _owned_task(session: AsyncSession, user: User, task_id: UUID) -> Task 
                 Task.id == task_id,
                 Task.owner_id == user.id,
                 Task.owner_role == user.role,
+                Task.deleted_at.is_(None),
             )
         ),
     )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable
 from decimal import Decimal
 from typing import Literal, Protocol
@@ -23,6 +24,33 @@ class ExerciseDraft(BaseModel):
     rubric: dict[str, object] | None = None
     knowledge_point: str = Field(min_length=1, max_length=200)
     max_score: Decimal = Field(gt=0)
+    bloom_level: (
+        Literal["Remember", "Understand", "Apply", "Analyze", "Evaluate", "Create"]
+        | None
+    ) = None
+    evidence_ids: list[str] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_objective_answer(cls, value: object) -> object:
+        """Accept letter answers when options contain the corresponding full text."""
+        if not isinstance(value, dict) or value.get("exercise_type") != "objective":
+            return value
+        options = value.get("options")
+        answer = value.get("standard_answer")
+        if not isinstance(options, list) or not isinstance(answer, str):
+            return value
+        match = re.fullmatch(
+            r"(?:选项\s*)?([A-Za-z])(?:[.、:：)]|\s|$)", answer.strip()
+        )
+        if not match:
+            return value
+        index = ord(match.group(1).upper()) - ord("A")
+        if 0 <= index < len(options) and isinstance(options[index], str):
+            normalized = dict(value)
+            normalized["standard_answer"] = options[index]
+            return normalized
+        return value
 
     @model_validator(mode="after")
     def validate_scoring_contract(self) -> "ExerciseDraft":
@@ -82,4 +110,5 @@ class QuestionGenerator(Protocol):
         question_types: list[str],
         difficulty: str,
         question_count: int,
+        memory_context: str,
     ) -> Awaitable[list[ExerciseDraft]]: ...

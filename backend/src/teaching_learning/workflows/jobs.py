@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import time
 from typing import Any
 from uuid import UUID
@@ -24,6 +25,13 @@ from teaching_learning.assessments.models import Exercise, ExerciseType, Task
 from teaching_learning.config import get_settings
 from teaching_learning.db import get_sessionmaker, utc_now
 from teaching_learning.identity.models import User
+from teaching_learning.learning_profiles.service import read_student_learning_profile
+from teaching_learning.memory.backend import build_memory_backend
+from teaching_learning.memory.episodic import EpisodicMemory
+from teaching_learning.memory.models import MemoryWorkOutbox
+from teaching_learning.memory.schemas import EpisodeQuery
+from teaching_learning.memory.scope import AuthenticatedMemoryScopeFactory
+from teaching_learning.memory.semantic import SemanticMemory
 from teaching_learning.providers.runtime import (
     chat_provider,
     embedding_provider,
@@ -35,6 +43,7 @@ from teaching_learning.shared.metrics import (
     record_task_delivery_retry,
     record_task_failure,
 )
+from teaching_learning.shared.workflow_logging import emit_workflow_event
 from teaching_learning.tasks.events import ResumeEnvelope, append_progress
 from teaching_learning.tasks.models import TaskDelivery, TaskProgressEvent
 from teaching_learning.workflows.common.jobs import (
@@ -56,10 +65,14 @@ from teaching_learning.workflows.exercise_store import SqlExerciseSetStore
 from teaching_learning.workflows.ingestion_jobs import (
     process_pending_documents as process_pending_documents,
 )
+from teaching_learning.workflows.legacy.generators import (
+    make_teacher_content_generator,
+)
 from teaching_learning.workflows.legacy.parent_graph import build_parent_graph
 from teaching_learning.workflows.legacy.student_review_graph import (
     build_student_review_graph,
 )
+from teaching_learning.workflows.legacy.teacher_nodes import generate_teacher_content
 from teaching_learning.workflows.legacy.teacher_preparation_graph import (
     build_teacher_preparation_graph,
 )
@@ -83,6 +96,10 @@ from teaching_learning.workflows.outbox_jobs import (
 )
 from teaching_learning.workflows.outbox_jobs import (
     recover_stale_queued as recover_stale_queued,
+)
+from teaching_learning.workflows.student.review_agent import (
+    ChatReviewGenerator,
+    deterministic_review_generator,
 )
 from teaching_learning.workflows.student.review_content_graph import (
     build_review_content_graph,
@@ -124,7 +141,6 @@ class SqlContentPersistence:
         evidence: dict[str, JsonValue] | None = None,
         rejection_feedback: str | None,
     ) -> UUID:
-        del evidence, rejection_feedback
         async with get_sessionmaker()() as session:
             version = await create_content_version(
                 session,
@@ -132,6 +148,14 @@ class SqlContentPersistence:
                 content_type=content_type,
                 content=content,
                 parent_version_id=parent_version_id,
+                audit_metadata={
+                    **(evidence or {}),
+                    **(
+                        {"rejection_feedback": rejection_feedback}
+                        if rejection_feedback
+                        else {}
+                    ),
+                },
             )
             if content_type is ContentType.STUDENT_REVIEW:
                 existing_exercise = await session.scalar(
@@ -154,7 +178,7 @@ class SqlContentPersistence:
                             max_score=10,
                         )
                     )
-                    await session.commit()
+            await session.commit()
             return version.id
 
 
@@ -162,15 +186,27 @@ def _runtime_graph(checkpointer: object) -> object:
     """Compose deterministic MVP nodes with real SQL persistence/checkpoints."""
 
     persistence = SqlContentPersistence()
+    teacher_generator, llm_invoked = _teacher_generation_runtime(get_settings())
     return build_parent_graph(
         understanding_graph=RunnableLambda(
             lambda state: {"needs_web_research": state.get("needs_web_research", False)}
         ),
         research_graph=RunnableLambda(lambda _state: {}),
         student_graph=build_student_review_graph(persistence),
-        teacher_graph=build_teacher_preparation_graph(persistence),
+        teacher_graph=build_teacher_preparation_graph(
+            persistence, generator=teacher_generator, llm_invoked=llm_invoked
+        ),
         checkpointer=checkpointer,
     )
+
+
+def _teacher_generation_runtime(settings: Any) -> tuple[Any, bool]:
+    """输入 runtime 配置，输出教案生成器和真实 LLM 调用标记。"""
+
+    # legacy 和 V2 共用装配，避免旧任务恢复时退回占位生成器。
+    if settings.fake_providers:
+        return generate_teacher_content, False
+    return make_teacher_content_generator(chat_provider(settings)), True
 
 
 def _workflow_runtime() -> WorkflowRuntime:
@@ -182,13 +218,39 @@ def _workflow_runtime() -> WorkflowRuntime:
     # 输入运行配置和 provider；输出按角色装配的 V2 runtime；
     # 下一跳由 Postgres runner 执行。
     persistence = SqlContentPersistence()
+    settings = get_settings()
     understanding: Any = RunnableLambda(lambda _state: {"needs_web_research": False})
     research: Any = RunnableLambda(lambda _state: {})
-    teacher_lesson = build_teacher_preparation_graph(persistence)
-    student_review = build_review_material_graph(persistence)
-    settings = get_settings()
+    teacher_generator, llm_invoked = _teacher_generation_runtime(settings)
+    teacher_lesson = build_teacher_preparation_graph(
+        persistence,
+        generator=teacher_generator,
+        llm_invoked=llm_invoked,
+    )
+
+    async def student_search_tool(query: str) -> list[dict[str, object]]:
+        result = await research.ainvoke({"search_query": query})
+        sources = result.get("web_sources", []) if isinstance(result, dict) else []
+        return [item for item in sources if isinstance(item, dict)]
+
     embeddings = embedding_provider(settings)
     context_loader = SqlCourseContextLoader(embeddings)
+
+    async def student_profile_reader(**kwargs: Any) -> Any:
+        async with get_sessionmaker()() as session:
+            return await read_student_learning_profile(session, **kwargs)
+
+    student_review = build_review_material_graph(
+        persistence,
+        search_tool=student_search_tool,
+        context_loader=context_loader,
+        generator=(
+            deterministic_review_generator
+            if settings.fake_providers
+            else ChatReviewGenerator(chat_provider(settings))
+        ),
+        profile_reader=student_profile_reader,
+    )
     exercise_generator = (
         DeterministicExerciseGenerator()
         if settings.fake_providers
@@ -199,6 +261,7 @@ def _workflow_runtime() -> WorkflowRuntime:
 
     def teacher_factory(checkpointer: Any) -> Any:
         lesson = build_lesson_plan_graph(
+            context_loader=context_loader,
             understanding_graph=understanding,
             research_graph=research,
             lesson_plan_graph=teacher_lesson,
@@ -245,7 +308,7 @@ def postgres_runner() -> PostgresWorkflowRunner:
     url = str(get_settings().database_url).replace(
         "postgresql+psycopg://", "postgresql://", 1
     )
-    return PostgresWorkflowRunner(url, _workflow_runtime())
+    return PostgresWorkflowRunner(url, _workflow_runtime(), setup_on_open=False)
 
 
 def _task_lock_id(task_id: UUID) -> int:
@@ -305,6 +368,10 @@ async def run_delivery(
             task = await session.get(Task, task_id)
             if task is None:
                 raise LookupError("task_not_found")
+            if task.deleted_at is not None:
+                # A soft-deleted task is terminal from the worker's perspective.
+                # Acknowledging the stale message prevents an endless redelivery loop.
+                return {"status": "deleted"}
             owner = await session.get(User, task.owner_id)
             if owner is None or task.thread_id is None or task.input_snapshot is None:
                 raise RuntimeError("task_runtime_invalid")
@@ -324,6 +391,16 @@ async def run_delivery(
             task.status = "running"
             task.error = None
             await session.commit()
+            emit_workflow_event(
+                "workflow.delivery.started",
+                task_id=task_id,
+                details={
+                    "delivery_id": str(persisted_delivery_id),
+                    "task_type": task.task_type or "unknown",
+                    "role": owner.role.value,
+                    "mode": "resume" if resume is not None else "invoke",
+                },
+            )
             await append_progress(
                 session,
                 task_id=task_id,
@@ -341,7 +418,6 @@ async def run_delivery(
                             .where(
                                 TaskDelivery.task_id == task_id,
                                 TaskDelivery.status == "completed",
-                                TaskDelivery.resume_event_id.is_(None),
                             )
                             .order_by(
                                 TaskDelivery.completed_at.desc(),
@@ -360,6 +436,21 @@ async def run_delivery(
                             if isinstance(raw_issues, list)
                             else []
                         )
+                        failed_draft = (
+                            diagnostics.get("draft_content")
+                            if isinstance(diagnostics, dict)
+                            and isinstance(diagnostics.get("draft_content"), dict)
+                            else None
+                        )
+                        emit_workflow_event(
+                            "teacher.manual_review.context_prepared",
+                            task_id=task_id,
+                            details={
+                                "quality_issues": quality_feedback,
+                                "has_previous_draft": failed_draft is not None,
+                                "has_manual_feedback": bool(manual_review.feedback),
+                            },
+                        )
                         task_input.update(
                             {
                                 "manual_review_feedback": manual_review.feedback,
@@ -367,13 +458,73 @@ async def run_delivery(
                                 "quality_issues": [],
                                 "attention_summary": None,
                                 "quality_feedback": quality_feedback,
+                                "draft_content": failed_draft,
                             }
                         )
+                    memory_snapshot: dict[str, object] | None = None
+                    retrieved_episodes: list[dict[str, object]] = []
+                    settings = get_settings()
+                    architecture_version = task_input.get(
+                        "workflow_architecture_version"
+                    )
+                    if (
+                        settings.memory_enabled
+                        and architecture_version == 2
+                        and manual_review is None
+                    ):
+                        scope = AuthenticatedMemoryScopeFactory().from_user(
+                            owner, untrusted=None
+                        )
+                        backend = build_memory_backend(settings)
+                        async with backend.open(setup=False) as opened:
+                            semantic = SemanticMemory(opened.store)
+                            snapshot = await semantic.load_task_snapshot(
+                                scope=scope,
+                                task_type=task.task_type or "",
+                            )
+                            memory_snapshot = snapshot.model_dump(mode="json")
+                            if settings.memory_episode_retrieval_enabled:
+                                query_text = str(
+                                    task_input.get("learning_goal")
+                                    or task_input.get("topic")
+                                    or ""
+                                )
+                                episodes = await EpisodicMemory(opened.store).search(
+                                    EpisodeQuery(
+                                        scope=scope,
+                                        task_type=task.task_type or "",
+                                        text=query_text,
+                                        limit=settings.memory_episode_top_k,
+                                        relevance_threshold=(
+                                            settings.memory_episode_relevance_threshold
+                                        ),
+                                    )
+                                )
+                                retrieved_episodes = [
+                                    item.model_dump(mode="json") for item in episodes
+                                ]
+                    emit_workflow_event(
+                        "workflow.graph.invoke",
+                        task_id=task_id,
+                        details={
+                            "task_type": task.task_type or "unknown",
+                            "architecture_version": architecture_version,
+                            "memory_snapshot": memory_snapshot is not None,
+                            "retrieved_episode_count": len(retrieved_episodes),
+                        },
+                    )
                     raw_result = await run_workflow_delivery(
                         runner,
                         profile=_profile(owner),
                         task_input=task_input,
                         thread_id=task.thread_id,
+                        branch_id=(
+                            str(task.active_branch_id)
+                            if task.active_branch_id is not None
+                            else None
+                        ),
+                        semantic_snapshot=memory_snapshot,
+                        retrieved_episodes=retrieved_episodes,
                     )
                     encoded = jsonable_encoder(raw_result)
                 else:
@@ -411,6 +562,14 @@ async def run_delivery(
                                 (utc_now() - waiting_since).total_seconds()
                             )
                     if isinstance(runner, PostgresWorkflowRunner):
+                        emit_workflow_event(
+                            "workflow.graph.resume",
+                            task_id=task_id,
+                            details={
+                                "resume_kind": resume.kind,
+                                "architecture_version": architecture_version,
+                            },
+                        )
                         raw_result = await runner.resume(
                             resume_payload,
                             thread_id=task.thread_id,
@@ -433,6 +592,16 @@ async def run_delivery(
                         raise RuntimeError("workflow_result_invalid")
                     result = dict(encoded)
             except Exception as error:
+                emit_workflow_event(
+                    "workflow.delivery.failed",
+                    task_id=task_id,
+                    details={
+                        "delivery_id": str(persisted_delivery_id),
+                        "error_type": error.__class__.__name__,
+                        "error": str(error)[:500],
+                    },
+                    level=logging.ERROR,
+                )
                 await session.rollback()
                 task = await session.get(Task, task_id)
                 delivery = await session.get(TaskDelivery, persisted_delivery_id)
@@ -481,7 +650,8 @@ async def run_delivery(
             if (
                 public_status == "completed"
                 and isinstance(completed_version_id, str)
-                and version_type in {
+                and version_type
+                in {
                     ContentType.STUDENT_REVIEW,
                     ContentType.TEACHER_MATERIAL,
                 }
@@ -501,6 +671,24 @@ async def run_delivery(
             delivery.status = "completed"
             delivery.result = result
             delivery.completed_at = utc_now()
+            if (
+                get_settings().memory_enabled
+                and public_status in {"completed", "failed", "needs_attention"}
+                and task.active_branch_id is not None
+            ):
+                session.add(
+                    MemoryWorkOutbox(
+                        kind="episode_project",
+                        task_id=task.id,
+                        branch_id=task.active_branch_id,
+                        user_id=task.owner_id,
+                        dedupe_key=(
+                            f"episode:{task.id}:{task.active_branch_id}:"
+                            f"{delivery.delivery_id}"
+                        ),
+                        status="pending",
+                    )
+                )
             await session.commit()
             progress_data: dict[str, object] = {"status": public_status}
             waiting_reason = result.get("waiting_reason")
@@ -531,6 +719,17 @@ async def run_delivery(
                 task_id=task_id,
                 kind=public_status,
                 data=progress_data,
+            )
+            emit_workflow_event(
+                "workflow.delivery.completed",
+                task_id=task_id,
+                details={
+                    "delivery_id": str(persisted_delivery_id),
+                    "task_type": task.task_type or "unknown",
+                    "status": public_status,
+                    "waiting_reason": progress_data.get("waiting_reason"),
+                    "duration_ms": round((time.perf_counter() - started) * 1000),
+                },
             )
             observe_task_duration(
                 task_type=task.task_type or "unknown",

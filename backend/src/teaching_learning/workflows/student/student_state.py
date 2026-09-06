@@ -19,6 +19,11 @@ class StudentParentState(TypedDict, total=False):
     mode: StudentMode
     authenticated_profile: dict[str, JsonValue]
     task_input: dict[str, JsonValue]
+    branch_id: str
+    user_memory_context: dict[str, JsonValue]
+    retrieved_guidance: list[dict[str, JsonValue]]
+    retrieved_episode_context: list[dict[str, JsonValue]]
+    memory_snapshot_meta: dict[str, JsonValue]
     visited_nodes: Annotated[list[str], operator.add]
     final_output: dict[str, JsonValue]
     task_id: str
@@ -60,6 +65,11 @@ class StudentParentState(TypedDict, total=False):
     question_count: int
     guidance: list[str]
     context_chunks: list[JsonValue]
+    evidence_snapshot: list[JsonValue]
+    tool_audit: list[JsonValue]
+    prompt_messages: list[dict[str, JsonValue]]
+    generation_attempts: int
+    error_code: str | None
     questions: list[JsonValue]
     answers: dict[str, str]
     homework_id: str

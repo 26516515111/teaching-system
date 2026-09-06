@@ -12,7 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Course, CourseDocument } from "../src/api/courses";
-import { renderApp, studentUser, teacherUser } from "./helpers";
+import { renderApp, studentUser, task, teacherUser } from "./helpers";
 
 const course: Course = {
   id: "55555555-5555-4555-8555-555555555555",
@@ -291,6 +291,87 @@ describe("course workspace", () => {
     await waitFor(() =>
       expect(screen.queryByText("第一章.md")).not.toBeInTheDocument(),
     );
+  });
+
+  it("confirms and soft-deletes an eligible preparation task", async () => {
+    vi.spyOn(Document.prototype, "cookie", "get").mockReturnValue(
+      "csrf_token=csrf-123",
+    );
+    const user = userEvent.setup();
+    const preparation = task("completed", {
+      owner_id: teacherUser().id,
+      owner_role: "teacher",
+      task_type: "teacher_prep",
+      input_snapshot: { topic: "牛顿定律备课" },
+    });
+    const { fetchMock } = renderApp({
+      user: teacherUser(),
+      courses: [course],
+      course,
+      task: preparation,
+      initialEntries: [`/courses/${course.id}`],
+    });
+
+    const trigger = await screen.findByRole("button", {
+      name: "删除 牛顿定律备课",
+    });
+    await user.click(trigger);
+    expect(
+      screen.getByRole("dialog", { name: "删除备课任务？" }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE"),
+    ).toBe(false);
+
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "确认删除" }));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/tasks/${preparation.id}`,
+        expect.objectContaining({ method: "DELETE" }),
+      ),
+    );
+    const deleteCall = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        url === `/api/tasks/${preparation.id}` && init?.method === "DELETE",
+    );
+    expect(new Headers(deleteCall?.[1]?.headers).get("X-CSRF-Token")).toBe(
+      "csrf-123",
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("牛顿定律备课")).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByText(/原状态 已完成/)).toBeVisible();
+  });
+
+  it("keeps the delete confirmation open when the backend rejects it", async () => {
+    const user = userEvent.setup();
+    const preparation = task("failed", {
+      owner_id: teacherUser().id,
+      owner_role: "teacher",
+      task_type: "lesson_plan",
+      input_snapshot: { topic: "失败教案" },
+    });
+    renderApp({
+      user: teacherUser(),
+      courses: [course],
+      course,
+      task: preparation,
+      deleteTaskStatus: 409,
+      initialEntries: [`/courses/${course.id}`],
+    });
+
+    await user.click(
+      await screen.findByRole("button", { name: "删除 失败教案" }),
+    );
+    await user.click(screen.getByRole("button", { name: "确认删除" }));
+
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(
+      screen.getByRole("dialog", { name: "删除备课任务？" }),
+    ).toBeVisible();
   });
 
   it("polls non-terminal documents until they become ready and then stops", async () => {

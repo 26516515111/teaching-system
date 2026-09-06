@@ -80,6 +80,9 @@ class ContentVersion(Base):
         nullable=False,
     )
     content: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    audit_metadata: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
     parent_version_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False

@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from teaching_learning.shared.audit import emit_audit_event
 from teaching_learning.shared.logging import redact_sensitive
+from teaching_learning.shared.workflow_logging import emit_workflow_event
 
 
 def test_recursive_redaction_handles_key_variants_without_mutating_input() -> None:
@@ -98,3 +99,30 @@ def test_audit_sink_failure_does_not_escape(caplog: object) -> None:
     )
 
     assert "audit_event_emit_failed" in caplog.text  # type: ignore[attr-defined]
+
+
+def test_workflow_event_is_structured_and_redacts_content(caplog: object) -> None:
+    logger = logging.getLogger("teaching_learning.workflow.test")
+    caplog.set_level(logging.INFO, logger=logger.name)  # type: ignore[attr-defined]
+
+    emit_workflow_event(
+        "teacher.quality.checked",
+        task_id="task-17",
+        details={
+            "quality_issues": ["slide_bullet_too_long"],
+            "answer": "private content",
+            "document_text": "private document",
+        },
+        logger=logger,
+    )
+
+    event = json.loads(caplog.records[-1].getMessage())  # type: ignore[attr-defined]
+    assert event == {
+        "event": "teacher.quality.checked",
+        "task_id": "task-17",
+        "details": {
+            "quality_issues": ["slide_bullet_too_long"],
+            "answer": "[REDACTED]",
+            "document_text": "[REDACTED]",
+        },
+    }

@@ -55,7 +55,12 @@ def main() -> None:
     parser.add_argument("--password", default="StudentMvp!2026")
     args = parser.parse_args()
     origin = args.base_url.rstrip("/")
-    with httpx.Client(base_url=origin, timeout=20.0, follow_redirects=True) as client:
+    with httpx.Client(
+        base_url=origin,
+        timeout=20.0,
+        follow_redirects=True,
+        trust_env=False,
+    ) as client:
         request(
             client,
             "POST",

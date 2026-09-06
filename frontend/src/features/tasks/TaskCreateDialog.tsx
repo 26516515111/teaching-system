@@ -1,9 +1,14 @@
-import { Plus } from "lucide-react";
-import { useMutation } from "@tanstack/react-query";
+import { Plus, Sparkles, X } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import type { UserRole } from "../../api/auth";
-import { createTask, type TaskType } from "../../api/tasks";
+import { listDocuments, type CourseDocument } from "../../api/courses";
+import {
+  createTask,
+  suggestLessonPlan,
+  type TaskType,
+} from "../../api/tasks";
 import { Problem } from "../auth/LoginPage";
 
 const modes: Record<UserRole, Array<{ value: TaskType; label: string }>> = {
@@ -19,6 +24,75 @@ const modes: Record<UserRole, Array<{ value: TaskType; label: string }>> = {
 };
 
 type TeacherExerciseSource = "image" | "text" | "course_material";
+
+function MaterialSelector({
+  label,
+  documents,
+  selectedIds,
+  onChange,
+  loading,
+}: {
+  label: string;
+  documents: CourseDocument[];
+  selectedIds: string[];
+  onChange: (ids: string[]) => void;
+  loading: boolean;
+}) {
+  const selected = documents.filter((item) => selectedIds.includes(item.id));
+  const available = documents.filter((item) => !selectedIds.includes(item.id));
+  return (
+    <div className="field-label material-selector">
+      <label>
+        {label}
+        <select
+          aria-label={label}
+          value=""
+          disabled={loading || documents.length === 0}
+          onChange={(event) => {
+            if (event.target.value) {
+              onChange([...selectedIds, event.target.value]);
+            }
+          }}
+        >
+          <option value="">
+            {loading
+              ? "正在载入资料…"
+              : documents.length === 0
+                ? "暂无已就绪资料"
+                : "选择课程资料"}
+          </option>
+          {available.map((document) => (
+            <option key={document.id} value={document.id}>
+              {document.original_filename} ({document.id})
+            </option>
+          ))}
+        </select>
+      </label>
+      {selected.length > 0 && (
+        <ul className="selected-materials" aria-label={`已选${label}`}>
+          {selected.map((document) => (
+            <li key={document.id}>
+              <span>
+                {document.original_filename}
+                <small>{document.id}</small>
+              </span>
+              <button
+                type="button"
+                title={`移除 ${document.original_filename}`}
+                aria-label={`移除 ${document.original_filename}`}
+                onClick={() =>
+                  onChange(selectedIds.filter((id) => id !== document.id))
+                }
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 function csv(value: FormDataEntryValue | null) {
   return String(value ?? "")
@@ -47,10 +121,24 @@ export function TaskCreateDialog({
   const [exerciseSource, setExerciseSource] =
     useState<TeacherExerciseSource>("text");
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [materialIds, setMaterialIds] = useState<string[]>([]);
+  const [topic, setTopic] = useState("");
+  const [source, setSource] = useState("");
+  const [scopeMode, setScopeMode] = useState<"all_documents" | "selected_documents">("all_documents");
+  const [planLength, setPlanLength] = useState<"concise" | "standard" | "detailed">("standard");
+  const [planStyle, setPlanStyle] = useState<"lecture" | "interactive" | "inquiry" | "project_based">("lecture");
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
   const label = role === "teacher" ? "创建备课任务" : "创建复习任务";
+  const documents = useQuery({
+    queryKey: ["courses", courseId, "documents"],
+    queryFn: () => listDocuments(courseId),
+    enabled: open,
+  });
+  const readyDocuments = (documents.data ?? []).filter(
+    (document) => document.state === "ready",
+  );
   const mutation = useMutation({
     mutationFn: ({
       type,
@@ -60,6 +148,13 @@ export function TaskCreateDialog({
       input: Record<string, unknown>;
     }) => createTask(courseId, type, input),
     onSuccess: (task) => void navigate(`/tasks/${task.id}`),
+  });
+  const suggestion = useMutation({
+    mutationFn: () => suggestLessonPlan(courseId, materialIds, topic, source),
+    onSuccess: (result) => {
+      setTopic(result.topic);
+      setSource(result.reference_content);
+    },
   });
   useEffect(() => {
     if (open && dialog.current && !dialog.current.open) {
@@ -78,9 +173,8 @@ export function TaskCreateDialog({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const topic = String(data.get("topic") ?? "").trim();
-    const source = String(data.get("source") ?? "").trim();
-    const materialIds = csv(data.get("material_ids"));
+    const submittedTopic = String(data.get("topic") ?? "").trim();
+    const submittedSource = String(data.get("source") ?? "").trim();
     const knowledgePointIds = csv(data.get("knowledge_point_ids"));
     const questionTypes = data
       .getAll("question_types")
@@ -90,7 +184,7 @@ export function TaskCreateDialog({
       taskType === "review_material" &&
       materialIds.length === 0 &&
       knowledgePointIds.length === 0 &&
-      !source
+      !submittedSource
     ) {
       setValidationError("请选择资料或知识点，或填写参考内容。");
       return;
@@ -107,11 +201,7 @@ export function TaskCreateDialog({
       setValidationError("请至少选择一种题型。");
       return;
     }
-    if (
-      taskType === "teacher_exercise" &&
-      exerciseSource === "course_material" &&
-      materialIds.length === 0
-    ) {
+    if (scopeMode === "selected_documents" && materialIds.length === 0 && (taskType === "lesson_plan" || (taskType === "teacher_exercise" && exerciseSource === "course_material"))) {
       setValidationError("请选择用于生成题目的课程资料。");
       return;
     }
@@ -119,19 +209,29 @@ export function TaskCreateDialog({
     let input: Record<string, unknown>;
     if (taskType === "lesson_plan")
       input = {
-        topic,
-        source_sections: source ? [{ heading: topic, body: source }] : [],
+        topic: submittedTopic,
+        material_ids: materialIds,
+        source_sections: submittedSource
+          ? [{ heading: submittedTopic, body: submittedSource }]
+          : [],
         search_enabled: data.get("search_enabled") === "on",
         search_query: String(data.get("search_query") ?? "").trim(),
+        plan_prompt: submittedTopic,
+        knowledge_scope: { mode: scopeMode, selected_document_ids: scopeMode === "selected_documents" ? materialIds : [] },
+        generation_options: { length: planLength, style: planStyle },
       };
     else if (taskType === "teacher_exercise") {
       const file =
         data.get("image") instanceof File ? (data.get("image") as File) : null;
       input = {
         source_type: String(data.get("source_type") ?? "text"),
-        question_text: exerciseSource === "text" ? topic : undefined,
+        question_text: exerciseSource === "text" ? submittedTopic : undefined,
         teacher_answer: String(data.get("teacher_answer") ?? "").trim(),
         material_ids: materialIds,
+        knowledge_scope: { mode: scopeMode, selected_document_ids: scopeMode === "selected_documents" ? materialIds : [] },
+        question_types: questionTypes,
+        difficulty: String(data.get("difficulty") ?? "medium"),
+        question_count: Number(data.get("question_count") ?? 1),
         image_uri: await imageDataUrl(file),
         image_name: file?.name,
         image_mime_type: file?.type,
@@ -148,10 +248,12 @@ export function TaskCreateDialog({
       };
     else
       input = {
-        learning_goal: topic,
+        learning_goal: submittedTopic,
         material_ids: materialIds,
         knowledge_point_ids: knowledgePointIds,
-        source_sections: source ? [{ heading: topic, body: source }] : [],
+        source_sections: submittedSource
+          ? [{ heading: submittedTopic, body: submittedSource }]
+          : [],
       };
     mutation.mutate({ type: taskType, input });
   }
@@ -189,6 +291,7 @@ export function TaskCreateDialog({
                 onChange={(event) => {
                   setTaskType(event.target.value as TaskType);
                   setExerciseSource("text");
+                  setMaterialIds([]);
                 }}
               >
                 {modes[role].map((mode) => (
@@ -208,6 +311,8 @@ export function TaskCreateDialog({
                   aria-label="任务主题"
                   required
                   maxLength={500}
+                  value={topic}
+                  onChange={(event) => setTopic(event.target.value)}
                 />
               </label>
             )}
@@ -219,11 +324,32 @@ export function TaskCreateDialog({
                   aria-label="参考内容"
                   maxLength={20000}
                   rows={5}
+                  value={source}
+                  onChange={(event) => setSource(event.target.value)}
                 />
               </label>
             )}
             {taskType === "lesson_plan" && (
               <>
+                <MaterialSelector
+                  label="教案资料"
+                  documents={readyDocuments}
+                  selectedIds={materialIds}
+                  onChange={setMaterialIds}
+                  loading={documents.isPending}
+                />
+                <label className="field-label">知识范围<select value={scopeMode} onChange={(event) => setScopeMode(event.target.value as typeof scopeMode)}><option value="all_documents">课程全部文档</option><option value="selected_documents">指定文件</option></select></label>
+                <label className="field-label">教案长度<select value={planLength} onChange={(event) => setPlanLength(event.target.value as typeof planLength)}><option value="concise">精简</option><option value="standard">标准</option><option value="detailed">详细</option></select></label>
+                <label className="field-label">教案风格<select value={planStyle} onChange={(event) => setPlanStyle(event.target.value as typeof planStyle)}><option value="lecture">讲授</option><option value="interactive">互动</option><option value="inquiry">探究</option><option value="project_based">项目式</option></select></label>
+                <button
+                  type="button"
+                  className="icon-label ai-suggestion-button"
+                  disabled={suggestion.isPending}
+                  onClick={() => suggestion.mutate()}
+                >
+                  <Sparkles size={16} aria-hidden="true" />
+                  {suggestion.isPending ? "正在生成提示…" : "生成 AI 提示"}
+                </button>
                 <label>
                   <input type="checkbox" name="search_enabled" />
                   启用联网搜索
@@ -269,10 +395,13 @@ export function TaskCreateDialog({
             {(review ||
               selfExercise ||
               (exercise && exerciseSource === "course_material")) && (
-              <label className="field-label">
-                资料 ID（逗号分隔）
-                <input name="material_ids" />
-              </label>
+              <MaterialSelector
+                label={exercise ? "出题资料" : "课程资料"}
+                documents={readyDocuments}
+                selectedIds={materialIds}
+                onChange={setMaterialIds}
+                loading={documents.isPending}
+              />
             )}
             {(review || selfExercise) && (
               <label className="field-label">
@@ -286,7 +415,8 @@ export function TaskCreateDialog({
                 <input name="homework_id" required />
               </label>
             )}
-            {selfExercise && (
+            {(selfExercise ||
+              (exercise && exerciseSource === "course_material")) && (
               <>
                 <fieldset className="choice-fieldset">
                   <legend>题型</legend>
@@ -323,13 +453,13 @@ export function TaskCreateDialog({
                     name="question_count"
                     min={1}
                     max={100}
-                    defaultValue={10}
+                    defaultValue={selfExercise ? 10 : 5}
                   />
                 </label>
               </>
             )}
             {validationError && <p role="alert">{validationError}</p>}
-            <Problem error={mutation.error} />
+            <Problem error={mutation.error ?? suggestion.error ?? documents.error} />
             <div className="action-row">
               <button type="button" onClick={close}>
                 取消

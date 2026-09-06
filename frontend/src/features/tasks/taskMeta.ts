@@ -46,6 +46,15 @@ export function taskWorkflowTitle(taskType: Task["task_type"]): string {
   return `${taskTypeLabel(taskType)}工作流`;
 }
 
+export function taskTopic(task: Task, fallback = "未命名主题"): string {
+  const snapshot = task.input_snapshot;
+  for (const key of ["topic", "learning_goal", "question_text"] as const) {
+    const value = snapshot?.[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return fallback;
+}
+
 const actionLabels: Record<WaitingReason, string> = {
   answer_required: "完成练习作答",
   homework_attempt_required: "提交教师作业",
@@ -63,7 +72,8 @@ export function currentActionLabel(task: Task): string | null {
 export function requiresContentApproval(task: Task): boolean {
   return (
     task.waiting_reason === "approval_required" ||
-    task.waiting_reason === "review_approval_required"
+    task.waiting_reason === "review_approval_required" ||
+    task.waiting_reason === "teacher_confirmation_required"
   );
 }
 

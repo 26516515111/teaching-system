@@ -75,6 +75,13 @@ def teacher_exercise_graph():  # type: ignore[no-untyped-def]
     )
 
 
+def test_course_material_enters_question_agent_without_legacy_nodes() -> None:
+    nodes = set(teacher_exercise_graph().get_graph().nodes)
+    assert "question_agent" in nodes
+    assert "load_material_context" not in nodes
+    assert "generate_material_questions" not in nodes
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("source_type", "extra", "delivery_mode"),
@@ -106,7 +113,8 @@ async def test_teacher_exercise_paths_preserve_selected_source(
 
     result = await graph.ainvoke(state)
 
-    assert result["status"] == "completed"
+    assert result["status"] == "waiting_approval"
+    assert result["waiting_reason"] == "teacher_confirmation_required"
     assert result["student_delivery_mode"] == delivery_mode
 
 
@@ -197,7 +205,7 @@ def test_legacy_resume_envelope_adapts_to_v2_identity_contract() -> None:
             {"source_type": "text", "teacher_answer": "A"},
             "question_text_required",
         ),
-        ({"source_type": "course_material"}, "exercise_material_required"),
+        ({"source_type": "course_material"}, "question_types_required"),
     ],
 )
 def test_teacher_exercise_contract_requires_selected_source_payload(
@@ -208,6 +216,18 @@ def test_teacher_exercise_contract_requires_selected_source_payload(
             course_id=uuid4(),
             task_type="teacher_exercise",
             input=task_input,
+        )
+
+
+def test_teacher_exercise_contract_rejects_material_filename_as_id() -> None:
+    with pytest.raises(ValueError, match="uuid_parsing"):
+        TaskCreateRequest(
+            course_id=uuid4(),
+            task_type="teacher_exercise",
+            input={
+                "source_type": "course_material",
+                "material_ids": ["第二章：MDK5安装.pptx"],
+            },
         )
 
 
@@ -299,5 +319,6 @@ async def test_teacher_parent_runs_real_text_exercise_graph() -> None:
         }
     )
 
-    assert result["status"] == "completed"
+    assert result["status"] == "waiting_approval"
+    assert result["waiting_reason"] == "teacher_confirmation_required"
     assert result["student_delivery_mode"] == "text"

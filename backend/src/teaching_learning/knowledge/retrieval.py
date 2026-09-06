@@ -15,9 +15,9 @@ from teaching_learning.providers.embeddings import (
     validate_embedding_batch,
 )
 
-DEFAULT_TOP_K = 5
-DEFAULT_MAX_CHUNK_CHARS = 4_000
-DEFAULT_MAX_TOTAL_CHARS = 12_000
+DEFAULT_TOP_K = 12
+DEFAULT_MAX_CHUNK_CHARS = 6_000
+DEFAULT_MAX_TOTAL_CHARS = 48_000
 
 
 def _query_from_task_input(task_input: Mapping[str, object]) -> str:
@@ -47,6 +47,7 @@ async def retrieve_course_sections(
     top_k: int = DEFAULT_TOP_K,
     max_chunk_chars: int = DEFAULT_MAX_CHUNK_CHARS,
     max_total_chars: int = DEFAULT_MAX_TOTAL_CHARS,
+    document_ids: list[UUID] | None = None,
 ) -> list[dict[str, str]]:
     """Return bounded nearest chunks from ready documents in one course."""
 
@@ -64,16 +65,23 @@ async def retrieve_course_sections(
         raw_vectors,
         expected_dimension=embedding_provider.dimension,
     )[0]
+    statement = (
+        select(DocumentChunk, Document)
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .where(
+            Document.course_id == course_id,
+            Document.state == DocumentState.READY,
+        )
+    )
+    if document_ids is not None:
+        if not document_ids:
+            return []
+        statement = statement.where(Document.id.in_(document_ids))
     rows = (
         await session.execute(
-            select(DocumentChunk, Document)
-            .join(Document, Document.id == DocumentChunk.document_id)
-            .where(
-                Document.course_id == course_id,
-                Document.state == DocumentState.READY,
-            )
-            .order_by(DocumentChunk.embedding.cosine_distance(query_vector))
-            .limit(top_k)
+            statement.order_by(
+                DocumentChunk.embedding.cosine_distance(query_vector)
+            ).limit(top_k)
         )
     ).all()
 
